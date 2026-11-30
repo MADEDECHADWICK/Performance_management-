@@ -81,6 +81,7 @@ interface Role {
   name: string;
   billingRate?: number;
   costRate?: number;
+  billableThreshold?: number;
   description?: string;
   permissions: string[];
   isActive: boolean;
@@ -328,6 +329,32 @@ const verificationBadgeVariant = (status?: string | null) => {
   return "outline";
 };
 
+const LEGACY_PERSONAL_CHECKLIST_ITEMS = new Set([
+  "application_letter_cv",
+  "certified_education_certificates",
+  "personal_details_form",
+  "certificate_of_good_conduct",
+  "copy_of_id",
+  "copy_of_nhif_card",
+  "copy_of_kra_pin",
+  "copy_of_nssf_card",
+  "passport_size_photos",
+]);
+
+const isLegacyPersonalChecklistItem = (item: InductionChecklistItem) => {
+  const sectionKey = String(item.sectionKey || "")
+    .trim()
+    .toLowerCase();
+  if (sectionKey !== "employee_checklist" && sectionKey !== "employee_file") return false;
+  const itemKey = String(item.itemName || "")
+    .trim()
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  return LEGACY_PERSONAL_CHECKLIST_ITEMS.has(itemKey);
+};
+
 const groupChecklistItemsBySection = (items: InductionChecklistItem[] = []) => {
   const groups = new Map<
     string,
@@ -335,6 +362,7 @@ const groupChecklistItemsBySection = (items: InductionChecklistItem[] = []) => {
   >();
 
   items.forEach((item) => {
+    if (isLegacyPersonalChecklistItem(item)) return;
     const sectionKey = String(item.sectionKey || "general");
     const sectionLabel = String(item.sectionLabel || "General");
     if (!groups.has(sectionKey)) {
@@ -555,6 +583,7 @@ const EmployeeManagement = () => {
   const [activeChecklist, setActiveChecklist] = useState<InductionChecklistDetail | null>(null);
   const [checklistViewLoading, setChecklistViewLoading] = useState(false);
   const [checklistUploadBusy, setChecklistUploadBusy] = useState<number | null>(null);
+  const [checklistSectionUploadBusy, setChecklistSectionUploadBusy] = useState<string | null>(null);
   const [checklistActionBusy, setChecklistActionBusy] = useState<string | null>(null);
   const [checklistCommentDrafts, setChecklistCommentDrafts] = useState<Record<number, string>>({});
 
@@ -983,6 +1012,47 @@ const EmployeeManagement = () => {
     }
   };
 
+  const attachChecklistSectionDocument = async (
+    checklistId: number,
+    sectionKey: string,
+    sectionLabel: string,
+    file: File
+  ) => {
+    try {
+      setChecklistSectionUploadBusy(sectionKey);
+      const upload = await documentsAPI.uploadFile(file, {
+        documentType: "onboarding_checklist",
+        entityType: "InductionChecklist",
+        entityId: checklistId,
+        accessLevel: "employee",
+        isRequired: true,
+        description: `${sectionLabel} induction manual`,
+      });
+      const documentId = (upload as any)?.id ?? (upload as any)?.data?.id;
+      if (!documentId) {
+        throw new Error("Upload succeeded but document id was missing.");
+      }
+      await apiFetch(
+        "PATCH",
+        `/induction-checklist/${checklistId}/sections/${encodeURIComponent(sectionKey)}/document`,
+        { documentId }
+      );
+      await refreshActiveChecklist(checklistId);
+      toast({
+        title: "Section manual uploaded",
+        description: `${sectionLabel} now uses this document for all its items.`,
+      });
+    } catch (error: any) {
+      toast({
+        title: "Section manual upload failed",
+        description: error?.message || "Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setChecklistSectionUploadBusy(null);
+    }
+  };
+
   const completeChecklistItemAsHr = async (checklistId: number, itemId: number) => {
     try {
       setChecklistActionBusy(`complete:${itemId}`);
@@ -1101,21 +1171,21 @@ const EmployeeManagement = () => {
   };
 
   const handleActivateOnboarding = async (caseId: number) => {
-    if (!confirm("Activate this employee? This completes onboarding and opens their system modules.")) {
+    if (!confirm("Finalize onboarding for this employee? This opens all system modules for them.")) {
       return;
     }
     try {
       setReviewActionBusy(caseId);
       await apiFetch("POST", `/onboarding/${caseId}/activate`);
       toast({
-        title: "Employee activated",
+        title: "Onboarding finalized",
         description: "Onboarding is complete and the employee can now access their modules.",
       });
       await loadLifecycleData();
       await loadData();
     } catch (error: any) {
       toast({
-        title: "Unable to activate employee",
+        title: "Unable to finalize onboarding",
         description: error.message || "Please try again.",
         variant: "destructive",
       });
@@ -2304,15 +2374,15 @@ const EmployeeManagement = () => {
                           Missing checklist only
                         </Button>
                       </div>
-                      <div className="rounded-md border">
-                        <Table>
+                      <div className="overflow-x-auto rounded-md border">
+                        <Table className="min-w-[980px]">
                           <TableHeader>
                             <TableRow>
-                              <TableHead>Employee/Candidate</TableHead>
-                              <TableHead>Status</TableHead>
-                              <TableHead>Checklist</TableHead>
-                              <TableHead>Due</TableHead>
-                              <TableHead className="text-right">Actions</TableHead>
+                              <TableHead className="min-w-[190px]">Employee/Candidate</TableHead>
+                              <TableHead className="w-[130px]">Status</TableHead>
+                              <TableHead className="w-[130px]">Checklist</TableHead>
+                              <TableHead className="w-[220px]">Due</TableHead>
+                              <TableHead className="w-[280px] text-right">Actions</TableHead>
                             </TableRow>
                           </TableHeader>
                           <TableBody>
@@ -2341,6 +2411,11 @@ const EmployeeManagement = () => {
                                         HR note: {oc.reviewNote}
                                       </div>
                                     )}
+                                    <div className="mt-1 text-xs text-muted-foreground">
+                                      {oc.documentsSubmittedAt
+                                        ? "Documents submitted - awaiting assessment"
+                                        : "Awaiting employee submission"}
+                                    </div>
                                   </TableCell>
                                   <TableCell>
                                     <div className="flex flex-wrap items-center gap-2">
@@ -2366,9 +2441,9 @@ const EmployeeManagement = () => {
                                   </TableCell>
                                   <TableCell>
                                     {oc.inductionChecklist ? (
-                                      <span className="text-sm text-muted-foreground">
-                                        {oc.inductionChecklist.status} ({Math.round(oc.inductionChecklist.completionPercent || 0)}%)
-                                      </span>
+                                      <Badge variant="outline" className="whitespace-nowrap text-xs">
+                                        {oc.inductionChecklist.status} · {Math.round(oc.inductionChecklist.completionPercent || 0)}%
+                                      </Badge>
                                     ) : (
                                       <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
                                         <span>Not assigned</span>
@@ -2386,7 +2461,7 @@ const EmployeeManagement = () => {
                                         onChange={(e) =>
                                           setDueDateEdits((prev) => ({ ...prev, [oc.id]: e.target.value }))
                                         }
-                                        className="h-8 w-40"
+                                        className="h-8 w-36"
                                       />
                                       <Button
                                         size="sm"
@@ -2399,7 +2474,7 @@ const EmployeeManagement = () => {
                                     </div>
                                   </TableCell>
                                   <TableCell className="text-right">
-                                    <div className="flex items-center justify-end gap-2">
+                                    <div className="flex flex-wrap items-center justify-end gap-2 [&_button]:whitespace-nowrap">
                                       {oc.inductionChecklist && oc.inductionChecklist.status !== "completed" && (
                                         <Button
                                           variant="outline"
@@ -2448,21 +2523,12 @@ const EmployeeManagement = () => {
                                             onClick={() => handleActivateOnboarding(oc.id)}
                                             disabled={reviewActionBusy === oc.id}
                                           >
-                                            Activate user
+                                            Finalize onboarding
                                           </Button>
                                         </>
                                       )}
                                       {oc.reviewStatus === "approved" && (
                                         <Badge variant="default">Activated</Badge>
-                                      )}
-                                      {(!oc.reviewStatus ||
-                                        oc.reviewStatus === "draft" ||
-                                        oc.reviewStatus === "changes_requested") && (
-                                        <span className="text-xs text-muted-foreground">
-                                          {oc.documentsSubmittedAt
-                                            ? "Documents submitted - awaiting assessment"
-                                            : "Awaiting employee submission"}
-                                        </span>
                                       )}
                                     </div>
                                   </TableCell>
@@ -2972,12 +3038,18 @@ const EmployeeManagement = () => {
                     const selectedRole = roles.find(
                       (role) => String(role.id) === value
                     );
+                    const thresholdPercent = selectedRole?.billableThreshold
+                      ? Math.round(selectedRole.billableThreshold * 100)
+                      : 80;
                     setEmployeeForm({
                       ...employeeForm,
                       role_id: value,
+                      position: selectedRole?.name || "",
                       hourly_rate: selectedRole?.billingRate
                         ? String(selectedRole.billingRate)
                         : "",
+                      billable_target_percent: String(thresholdPercent),
+                      non_billable_target_percent: String(100 - thresholdPercent),
                     });
                   }}
                 >
@@ -2998,22 +3070,11 @@ const EmployeeManagement = () => {
                   </SelectContent>
                 </Select>
                 <p className="text-xs text-muted-foreground">
-                  Billing rate is derived from this role. Position below is the job title only.
+                  Position, hourly rate, and billable threshold come from this selection.
                 </p>
               </div>
 
               <div className="grid grid-cols-2 gap-4">
-                <div className="grid gap-2">
-                  <Label htmlFor="emp-position">Position (job title)</Label>
-                  <Input
-                    id="emp-position"
-                    value={employeeForm.position}
-                    onChange={(e) =>
-                      setEmployeeForm({ ...employeeForm, position: e.target.value })
-                    }
-                    placeholder="e.g. Audit Associate"
-                  />
-                </div>
                 <div className="grid gap-2">
                   <Label htmlFor="emp-department">Department</Label>
                   <Select
@@ -3746,17 +3807,106 @@ const EmployeeManagement = () => {
                   </div>
                 </div>
                 <div className="space-y-4">
-                  {groupChecklistItemsBySection(activeChecklist.items || []).map((section) => (
+                  {groupChecklistItemsBySection(activeChecklist.items || []).map((section) => {
+                    const baseUrl = import.meta.env.VITE_API_URL || "http://localhost:4000";
+                    const manualItem = section.items.find(
+                      (item) => item.documentId && item.document?.filePath && !item.requiresDocument
+                    );
+                    const manualPath = manualItem?.document?.filePath
+                      ? `${baseUrl}${manualItem.document.filePath}`
+                      : "";
+                    const isUploadingSection = checklistSectionUploadBusy === section.sectionKey;
+                    const canAttachSectionManual = section.items.some(
+                      (item) => !item.requiresDocument && item.itemType !== "document_upload"
+                    );
+
+                    return (
                     <div key={section.sectionKey} className="space-y-3">
                       <div className="rounded-lg bg-muted/30 px-3 py-2">
-                        <div className="font-medium">{section.sectionLabel}</div>
-                        <div className="text-xs text-muted-foreground">
-                          {section.items.filter((item) => item.isCompleted).length}/{section.items.length} complete
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="font-medium">{section.sectionLabel}</div>
+                            <div className="text-xs text-muted-foreground">
+                              {section.items.filter((item) => item.isCompleted).length}/{section.items.length} complete
+                            </div>
+                          </div>
+                          {canAttachSectionManual && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              {manualPath && (
+                                <Button variant="link" className="h-auto p-0 text-xs" asChild>
+                                  <a href={manualPath} target="_blank" rel="noreferrer">
+                                    Preview manual
+                                  </a>
+                                </Button>
+                              )}
+                              <label className="inline-flex items-center">
+                                <input
+                                  type="file"
+                                  accept=".pdf,.png,.jpg,.jpeg,.doc,.docx"
+                                  className="hidden"
+                                  onChange={(event) => {
+                                    const file = event.target.files?.[0];
+                                    if (file) {
+                                      void attachChecklistSectionDocument(
+                                        activeChecklist.id,
+                                        section.sectionKey,
+                                        section.sectionLabel,
+                                        file
+                                      );
+                                    }
+                                    event.currentTarget.value = "";
+                                  }}
+                                />
+                                <Button size="sm" variant="outline" asChild disabled={isUploadingSection}>
+                                  <span>
+                                    <Upload className="mr-2 h-4 w-4" />
+                                    {isUploadingSection
+                                      ? "Uploading..."
+                                      : manualItem
+                                        ? "Replace manual"
+                                        : "Upload manual"}
+                                  </span>
+                                </Button>
+                              </label>
+                            </div>
+                          )}
                         </div>
                       </div>
                       {section.items.map((item) => {
-                        const filePath = item.document?.filePath;
+                        const isDocumentItem =
+                          Boolean(item.requiresDocument) || item.itemType === "document_upload";
+                        const filePath = isDocumentItem ? item.document?.filePath : null;
                         const baseUrl = import.meta.env.VITE_API_URL || "http://localhost:4000";
+
+                        if (!isDocumentItem) {
+                          return (
+                            <label
+                              key={item.id}
+                              className="flex items-start gap-3 rounded-lg border border-border/70 p-3 text-sm transition hover:bg-muted/30"
+                            >
+                              <input
+                                type="checkbox"
+                                className="mt-1 h-4 w-4"
+                                checked={Boolean(item.isCompleted)}
+                                disabled={Boolean(item.isCompleted) || Boolean(checklistActionBusy)}
+                                onChange={() => {
+                                  if (!item.isCompleted) {
+                                    void completeChecklistItemAsHr(activeChecklist.id, item.id);
+                                  }
+                                }}
+                              />
+                              <span className="space-y-1">
+                                <span className="block font-medium">{item.itemName}</span>
+                                {item.description && (
+                                  <span className="block text-xs text-muted-foreground">
+                                    {item.description}
+                                  </span>
+                                )}
+                              </span>
+                            </label>
+                          );
+                        }
+
                         const itemTypeOption = getChecklistItemTypeOption(item.itemType);
                         const rawResourceUrl = String(item.resourceUrl || "").trim();
                         const resourceUrl = rawResourceUrl
@@ -3934,11 +4084,12 @@ const EmployeeManagement = () => {
                         );
                       })}
                     </div>
-                  ))}
+                  );
+                  })}
                 </div>
                 <div className="rounded-lg border border-border p-3 text-xs text-muted-foreground">
                   Review the uploaded documents and induction acknowledgements, then use
-                  <span className="font-medium text-foreground"> Activate user </span>
+                  <span className="font-medium text-foreground"> Finalize onboarding </span>
                   in the onboarding table to complete onboarding and open the employee's
                   modules.
                 </div>

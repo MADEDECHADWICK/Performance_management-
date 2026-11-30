@@ -32,6 +32,7 @@ type PositionRole = {
   name: string;
   description?: string;
   billingRate: number;
+  billableThreshold: number;
   isActive: boolean;
   createdAt: string;
 };
@@ -39,6 +40,7 @@ type PositionRole = {
 const emptyForm = {
   name: "",
   billingRate: 0,
+  billableThreshold: 0.8,
   description: "",
   isActive: true,
 };
@@ -62,6 +64,9 @@ export default function PositionsRates() {
         name: item.positionLevel ?? item.position_level ?? item.name ?? "",
         description: item.description ?? "",
         billingRate: Number(item.billingRate ?? item.billing_rate ?? 0),
+        billableThreshold: Number(
+          item.billableThreshold ?? item.billable_threshold ?? 0.8
+        ),
         isActive: Boolean(item.isActive ?? item.is_active ?? true),
         createdAt: item.createdAt ?? item.created_at ?? new Date().toISOString(),
       }));
@@ -92,6 +97,7 @@ export default function PositionsRates() {
     setForm({
       name: role.name,
       billingRate: role.billingRate,
+      billableThreshold: role.billableThreshold,
       description: role.description || "",
       isActive: role.isActive,
     });
@@ -112,6 +118,7 @@ export default function PositionsRates() {
       if (editingRole) {
         await api.patch(`/position-rates/${editingRole.id}`, {
           billing_rate: Number(form.billingRate),
+          billable_threshold: Number(form.billableThreshold),
           isActive: form.isActive,
         });
         toast({
@@ -122,6 +129,7 @@ export default function PositionsRates() {
         await api.post("/position-rates", {
           position_level: form.name.trim(),
           billing_rate: Number(form.billingRate),
+          billable_threshold: Number(form.billableThreshold),
           isActive: form.isActive,
         });
         toast({
@@ -207,6 +215,7 @@ export default function PositionsRates() {
                     <TableRow>
                       <TableHead>Position</TableHead>
                       <TableHead>Billing Rate KES/hr</TableHead>
+                      <TableHead>Billable Threshold</TableHead>
                       <TableHead>Status</TableHead>
                       <TableHead>Actions</TableHead>
                     </TableRow>
@@ -214,7 +223,7 @@ export default function PositionsRates() {
                   <TableBody>
                     {roles.length === 0 ? (
                       <TableRow>
-                        <TableCell colSpan={4} className="text-center text-muted-foreground">
+                        <TableCell colSpan={5} className="text-center text-muted-foreground">
                           No positions available.
                         </TableCell>
                       </TableRow>
@@ -231,6 +240,9 @@ export default function PositionsRates() {
                           </TableCell>
                           <TableCell>
                             {role.billingRate.toLocaleString()}
+                          </TableCell>
+                          <TableCell>
+                            {Math.round(role.billableThreshold * 100)}%
                           </TableCell>
                           <TableCell>
                             <Badge variant={role.isActive ? "default" : "secondary"}>
@@ -300,6 +312,25 @@ export default function PositionsRates() {
                   setForm({ ...form, billingRate: Number(event.target.value) })
                 }
               />
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="billable-threshold">Billable threshold (%)</Label>
+              <Input
+                id="billable-threshold"
+                type="number"
+                min={0}
+                max={100}
+                value={Math.round(form.billableThreshold * 100)}
+                onChange={(event) =>
+                  setForm({
+                    ...form,
+                    billableThreshold: Number(event.target.value) / 100,
+                  })
+                }
+              />
+              <p className="text-xs text-muted-foreground">
+                Employees in this position default to this billable threshold.
+              </p>
             </div>
             <div className="grid gap-2">
               <Label htmlFor="description">Description</Label>

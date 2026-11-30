@@ -1,51 +1,46 @@
 import { api } from "./client";
 
-export interface OnboardingPolicy {
+export interface OnboardingPolicyDocument {
   id: number;
-  slug: string;
-  title: string;
-  summary: string | null;
-  content: string | null;
+  fileName: string;
+  filePath: string;
+  mimeType?: string | null;
+}
+
+export interface OnboardingPolicySection {
+  id: number;
   sectionKey: string;
   sectionLabel: string;
+  summary: string | null;
   orderIndex: number;
-  requiresAcknowledgement: boolean;
-  isActive: boolean;
-  isPublished: boolean;
-  publishedAt: string | null;
+  items: string[];
+  documentId: number | null;
+  document?: OnboardingPolicyDocument | null;
   createdAt: string;
   updatedAt: string;
-  createdByProfileId: number | null;
-  updatedByProfileId: number | null;
-  createdByName: string | null;
-  updatedByName: string | null;
 }
 
-export interface OnboardingPoliciesListResponse {
-  policies: OnboardingPolicy[];
+export interface OnboardingPolicySectionsResponse {
+  sections: OnboardingPolicySection[];
 }
 
-export interface UpsertOnboardingPolicyInput {
-  title: string;
-  slug?: string;
-  summary?: string | null;
-  content?: string | null;
-  sectionKey?: string;
+export interface UpdateOnboardingPolicySectionInput {
   sectionLabel?: string;
+  summary?: string | null;
   orderIndex?: number;
-  requiresAcknowledgement?: boolean;
-  isActive?: boolean;
-  isPublished?: boolean;
+  items?: string[];
 }
 
 const onboardingPoliciesAPI = {
-  list: () => api.get<OnboardingPoliciesListResponse>("/onboarding-policies"),
-  get: (policyId: number) => api.get<OnboardingPolicy>(`/onboarding-policies/${policyId}`),
-  getBySlug: (slug: string) => api.get<OnboardingPolicy>(`/onboarding-policies/slug/${slug}`),
-  create: (payload: UpsertOnboardingPolicyInput) =>
-    api.post<OnboardingPolicy>("/onboarding-policies", payload),
-  update: (policyId: number, payload: Partial<UpsertOnboardingPolicyInput>) =>
-    api.patch<OnboardingPolicy>(`/onboarding-policies/${policyId}`, payload),
+  list: () => api.get<OnboardingPolicySectionsResponse>("/onboarding-policies"),
+  getSection: (sectionKey: string) =>
+    api.get<OnboardingPolicySection>(`/onboarding-policies/sections/${sectionKey}`),
+  updateSection: (sectionKey: string, payload: UpdateOnboardingPolicySectionInput) =>
+    api.patch<OnboardingPolicySection>(`/onboarding-policies/sections/${sectionKey}`, payload),
+  attachSectionDocument: (sectionKey: string, documentId: number) =>
+    api.patch<OnboardingPolicySection>(`/onboarding-policies/sections/${sectionKey}/document`, {
+      documentId,
+    }),
 };
 
 export default onboardingPoliciesAPI;

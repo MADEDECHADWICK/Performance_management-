@@ -11,6 +11,7 @@ const mapRate = (role: any) => ({
   id: role.id,
   positionLevel: role.name,
   billingRate: Number(role.billingRate ?? 0),
+  billableThreshold: Number(role.billableThreshold ?? 0.8),
   isActive: role.isActive,
   effectiveFrom: role.createdAt,
   createdAt: role.createdAt,
@@ -58,6 +59,10 @@ router.post('/', authMiddleware, canManagePositionRates, async (req: AuthRequest
   try {
     const positionLevel = req.body.positionLevel ?? req.body.name;
     const billingRate = req.body.billingRate;
+    const billableThresholdValue =
+      req.body.billableThreshold ?? req.body.billable_threshold;
+    const billableThreshold =
+      typeof billableThresholdValue === 'number' ? billableThresholdValue : 0.8;
 
     if (!positionLevel || typeof positionLevel !== 'string') {
       return res.status(400).json({ error: 'positionLevel is required' });
@@ -80,6 +85,7 @@ router.post('/', authMiddleware, canManagePositionRates, async (req: AuthRequest
         billingRate,
         // Keep legacy DB field aligned to billing to avoid dual-rate behavior.
         costRate: billingRate,
+        billableThreshold,
         isActive: true,
       },
     });
@@ -106,6 +112,7 @@ router.patch('/:id', authMiddleware, canManagePositionRates, async (req: AuthReq
     }
 
     const billingRate = req.body.billingRate;
+    const billableThreshold = req.body.billableThreshold ?? req.body.billable_threshold;
     const isActive = req.body.isActive;
 
     const existing = await prisma.positionRole.findUnique({ where: { id } });
@@ -119,6 +126,7 @@ router.patch('/:id', authMiddleware, canManagePositionRates, async (req: AuthReq
       // Keep legacy DB field aligned to billing to avoid dual-rate behavior.
       data.costRate = billingRate;
     }
+    if (typeof billableThreshold === 'number') data.billableThreshold = billableThreshold;
     if (typeof isActive === 'boolean') data.isActive = isActive;
 
     const updated = await prisma.positionRole.update({ where: { id }, data });

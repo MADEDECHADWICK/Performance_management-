@@ -15,6 +15,7 @@ import leaveAPI, {
   type LeavePolicyApprovalRouteStep,
   type LeavePolicyAssignment,
   type LeaveReportSummary,
+  type LeaveSecondApprover,
   type LeaveType,
   type PublicHoliday,
 } from "@/lib/api/leave";
@@ -45,6 +46,11 @@ export default function LeaveAdmin() {
   const [departments, setDepartments] = useState<Array<{ id: number; name: string }>>([]);
   const [roles, setRoles] = useState<Array<{ id: number; name: string }>>([]);
   const [employees, setEmployees] = useState<Array<{ id: number; firstName: string; lastName: string }>>([]);
+  const [secondApprovers, setSecondApprovers] = useState<LeaveSecondApprover[]>([]);
+  const [secondApproverForm, setSecondApproverForm] = useState({
+    employeeProfileId: "",
+    approverProfileId: "",
+  });
   const [typeForm, setTypeForm] = useState({ code: "", name: "", description: "" });
   const [policyForm, setPolicyForm] = useState({
     leaveTypeId: "",
@@ -78,7 +84,7 @@ export default function LeaveAdmin() {
   const loadData = async () => {
     setIsLoading(true);
     try {
-      const [reportRows, typeRows, policyRows, assignmentRows, holidayRows, departmentRows, roleRows, employeeRows] = await Promise.all([
+      const [reportRows, typeRows, policyRows, assignmentRows, holidayRows, departmentRows, roleRows, employeeRows, secondApproverRows] = await Promise.all([
         leaveAPI.getReportSummary(),
         leaveAPI.listLeaveTypes(),
         leaveAPI.listPolicies(),
@@ -87,6 +93,7 @@ export default function LeaveAdmin() {
         departmentsAPI.list({ page: 1, pageSize: 200 }),
         rolesAPI.list(),
         employeesAPI.list({ page: 1, pageSize: 200 }),
+        leaveAPI.listSecondApprovers(),
       ]);
       setReport(reportRows);
       setLeaveTypes(typeRows);
@@ -96,6 +103,7 @@ export default function LeaveAdmin() {
       setDepartments(extractItems(departmentRows));
       setRoles(extractItems(roleRows));
       setEmployees(extractItems(employeeRows));
+      setSecondApprovers(secondApproverRows);
     } catch (error: any) {
       toast({ title: "Leave admin unavailable", description: error?.message || "Failed to load leave admin data.", variant: "destructive" });
     } finally {
@@ -224,6 +232,116 @@ export default function LeaveAdmin() {
           </TabsContent>
 
           <TabsContent value="configuration" className="space-y-6">
+            <Card>
+              <CardHeader>
+                <CardTitle>Temporary second approvers</CardTitle>
+                <CardDescription>
+                  Assign a second approver only for leave. This does not change system roles.
+                  If no second approver is assigned, leave goes straight to the manager.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="grid gap-3 md:grid-cols-[1fr_1fr_auto]">
+                  <select
+                    className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                    value={secondApproverForm.employeeProfileId}
+                    onChange={(e) =>
+                      setSecondApproverForm((current) => ({
+                        ...current,
+                        employeeProfileId: e.target.value,
+                      }))
+                    }
+                  >
+                    <option value="">Select employee</option>
+                    {employees.map((employee) => (
+                      <option key={employee.id} value={employee.id}>
+                        {employee.firstName} {employee.lastName}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                    value={secondApproverForm.approverProfileId}
+                    onChange={(e) =>
+                      setSecondApproverForm((current) => ({
+                        ...current,
+                        approverProfileId: e.target.value,
+                      }))
+                    }
+                  >
+                    <option value="">Select second approver</option>
+                    {employees.map((employee) => (
+                      <option key={employee.id} value={employee.id}>
+                        {employee.firstName} {employee.lastName}
+                      </option>
+                    ))}
+                  </select>
+                  <Button
+                    onClick={() =>
+                      void runSave(async () => {
+                        await leaveAPI.setSecondApprover(
+                          Number(secondApproverForm.employeeProfileId),
+                          Number(secondApproverForm.approverProfileId)
+                        );
+                        setSecondApproverForm({
+                          employeeProfileId: "",
+                          approverProfileId: "",
+                        });
+                      }, "Second approver assigned.")
+                    }
+                    disabled={
+                      isSaving ||
+                      !secondApproverForm.employeeProfileId ||
+                      !secondApproverForm.approverProfileId
+                    }
+                  >
+                    Assign / reassign
+                  </Button>
+                </div>
+
+                <div className="space-y-2">
+                  {secondApprovers.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                      No temporary second approvers assigned.
+                    </p>
+                  ) : (
+                    secondApprovers.map((row) => (
+                      <div
+                        key={row.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm"
+                      >
+                        <div>
+                          <span className="font-medium">
+                            {row.employee?.firstName} {row.employee?.lastName}
+                          </span>
+                          <span className="text-muted-foreground"> → </span>
+                          <span>
+                            {row.approver?.firstName} {row.approver?.lastName}
+                          </span>
+                          {row.employee?.department?.name && (
+                            <span className="ml-2 text-xs text-muted-foreground">
+                              ({row.employee.department.name})
+                            </span>
+                          )}
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() =>
+                            void runSave(async () => {
+                              await leaveAPI.removeSecondApprover(row.employeeProfileId);
+                            }, "Second approver removed.")
+                          }
+                        >
+                          Remove
+                        </Button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+
             <div className="grid gap-6 xl:grid-cols-2">
               <Card>
                 <CardHeader><CardTitle>Create leave type</CardTitle><CardDescription>Add a new leave category.</CardDescription></CardHeader>

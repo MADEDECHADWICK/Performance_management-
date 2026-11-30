@@ -7,6 +7,7 @@ import {
   getInductionChecklistValidators,
   completeInductionItemValidators,
   attachInductionItemDocumentValidators,
+  attachInductionSectionDocumentValidators,
   acknowledgeInductionChecklistValidators,
   hrSignoffInductionChecklistValidators,
   updateInductionItemCommentsValidators,
@@ -62,6 +63,14 @@ router.patch(
   validateRequest(attachInductionItemDocumentValidators),
   handleValidationErrors,
   InductionChecklistController.attachDocument
+);
+
+router.patch(
+  "/:checklistId/sections/:sectionKey/document",
+  withRoles("hr", "super_admin"),
+  validateRequest(attachInductionSectionDocumentValidators),
+  handleValidationErrors,
+  InductionChecklistController.attachSectionDocument
 );
 
 router.patch(

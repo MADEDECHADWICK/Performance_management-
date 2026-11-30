@@ -14,12 +14,13 @@ if (!connectionString) {
   throw new Error("DIRECT_DATABASE_URL or DATABASE_URL must be set before Prisma is initialized.");
 }
 
-const isRemote =
-  !connectionString.includes("localhost") && !connectionString.includes("127.0.0.1");
+const isLocalConnection =
+  /@(localhost|127\.0\.0\.1|db|postgres)(:|\/)/i.test(connectionString) ||
+  connectionString.includes("sslmode=disable");
 
 const pool = new Pool({
   connectionString,
-  ...(isRemote ? { ssl: { rejectUnauthorized: false } } : {}),
+  ...(isLocalConnection ? {} : { ssl: { rejectUnauthorized: false } }),
 });
 
 const prismaAdapter =

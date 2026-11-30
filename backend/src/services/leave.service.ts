@@ -14,6 +14,7 @@ import {
 } from "@prisma/client";
 import prisma from "../prisma";
 import { NotificationService } from "./notifications.service";
+import { sendEmail } from "./emailService";
 import { TimesheetProjectionService } from "./timesheetProjection.service";
 import { createAudit } from "../utils/audit";
 
@@ -155,6 +156,7 @@ const HR_ROLE_NAMES = ["hr", "super_admin", "gmp"];
 const PRIVILEGED_ROLES = new Set(["hr", "super_admin", "gmp"]);
 const MANAGER_ROLES = new Set(["manager", "partner"]);
 const PENDING_REQUEST_STATUSES = [
+  LeaveRequestStatus.pending_second_approver_approval,
   LeaveRequestStatus.pending_manager_approval,
   LeaveRequestStatus.pending_partner_approval,
   LeaveRequestStatus.pending_hr_approval,
@@ -314,6 +316,7 @@ const buildNotificationAuth = (auth: AuthContext) => ({
 });
 
 const isPendingRequestStatus = (status: LeaveRequestStatus) =>
+  status === LeaveRequestStatus.pending_second_approver_approval ||
   status === LeaveRequestStatus.pending_manager_approval ||
   status === LeaveRequestStatus.pending_partner_approval ||
   status === LeaveRequestStatus.pending_hr_approval;
@@ -323,6 +326,8 @@ const isClosedRequestStatus = (status: LeaveRequestStatus) =>
 
 const resolveStatusForStage = (stageType: LeaveApprovalStageType) => {
   switch (stageType) {
+    case LeaveApprovalStageType.second_approver:
+      return LeaveRequestStatus.pending_second_approver_approval;
     case LeaveApprovalStageType.partner:
       return LeaveRequestStatus.pending_partner_approval;
     case LeaveApprovalStageType.hr:
@@ -1326,11 +1331,31 @@ export class LeaveService {
 
   private static async buildApprovalSteps(
     tx: Tx,
-    employee: { managerId: number | null; departmentId: number | null },
+    employee: { id: number; managerId: number | null; departmentId: number | null },
     policy: any,
     requestedHours: number,
-    onDate: Date
+    onDate: Date,
+    requiredNoticeDays = 0
   ) {
+    const secondApprover = await tx.leaveSecondApprover.findUnique({
+      where: { employeeProfileId: employee.id },
+      select: { approverProfileId: true, isActive: true },
+    });
+    const useSecondApprover =
+      Boolean(secondApprover?.isActive) &&
+      Boolean(secondApprover?.approverProfileId) &&
+      secondApprover?.approverProfileId !== employee.managerId;
+    const dueAt = useSecondApprover
+      ? new Date(
+          onDate.getTime() +
+            Math.max(1, Math.ceil(Number(requiredNoticeDays || 0) / 2)) *
+              24 *
+              60 *
+              60 *
+              1000
+        )
+      : null;
+
     const route = await this.resolveApprovalRoute(tx, policy.id, requestedHours);
     if (route?.steps?.length) {
       const resolvedSteps: Array<{
@@ -1338,8 +1363,20 @@ export class LeaveService {
         stageType: LeaveApprovalStageType;
         approverProfileId: number;
         delegatedFromProfileId: number | null;
+        dueAt: Date | null;
       }> = [];
 
+      if (useSecondApprover && secondApprover) {
+        resolvedSteps.push({
+          stepNumber: 1,
+          stageType: LeaveApprovalStageType.second_approver,
+          approverProfileId: secondApprover.approverProfileId,
+          delegatedFromProfileId: null,
+          dueAt,
+        });
+      }
+
+      const offset = resolvedSteps.length;
       for (const routeStep of route.steps) {
         const delegated = await this.resolveRouteApprover(
           tx,
@@ -1353,10 +1390,11 @@ export class LeaveService {
         );
 
         resolvedSteps.push({
-          stepNumber: routeStep.stepNumber,
+          stepNumber: routeStep.stepNumber + offset,
           stageType: routeStep.stageType,
           approverProfileId: delegated.approverProfileId,
           delegatedFromProfileId: delegated.delegatedFromProfileId,
+          dueAt: null,
         });
       }
 
@@ -1371,7 +1409,18 @@ export class LeaveService {
       stageType: LeaveApprovalStageType;
       approverProfileId: number;
       delegatedFromProfileId: number | null;
+      dueAt: Date | null;
     }> = [];
+
+    if (useSecondApprover && secondApprover) {
+      steps.push({
+        stepNumber: steps.length + 1,
+        stageType: LeaveApprovalStageType.second_approver,
+        approverProfileId: secondApprover.approverProfileId,
+        delegatedFromProfileId: null,
+        dueAt,
+      });
+    }
 
     if (policy.requiresManagerApproval) {
       if (!employee.managerId) {
@@ -1386,6 +1435,7 @@ export class LeaveService {
         stageType: LeaveApprovalStageType.manager,
         approverProfileId: managerStep.approverProfileId,
         delegatedFromProfileId: managerStep.delegatedFromProfileId,
+        dueAt: null,
       });
     }
 
@@ -1397,6 +1447,7 @@ export class LeaveService {
         stageType: LeaveApprovalStageType.hr,
         approverProfileId: hrStep.approverProfileId,
         delegatedFromProfileId: hrStep.delegatedFromProfileId,
+        dueAt: null,
       });
     }
 
@@ -1696,6 +1747,248 @@ export class LeaveService {
       },
       buildNotificationAuth(auth)
     );
+
+    const recipient = await prisma.profile.findUnique({
+      where: { id: recipientProfileId },
+      select: { user: { select: { email: true } } },
+    });
+    const email = String(recipient?.user?.email || "").trim();
+    if (email) {
+      await sendEmail(
+        email,
+        title,
+        `${message}\n\nView the request in the HR performance system.`,
+        `<p>${message}</p><p>View the request in the HR performance system.</p>`
+      ).catch(() => null);
+    }
+  }
+
+  static async listSecondApprovers(auth: AuthContext) {
+    if (!this.isPrivileged(auth)) {
+      throw { statusCode: 403, message: "Only HR/Admin can manage second approvers" };
+    }
+    const rows = await prisma.leaveSecondApprover.findMany({
+      orderBy: { updatedAt: "desc" },
+      include: {
+        employee: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            positionTitle: true,
+            department: { select: { id: true, name: true } },
+            user: { select: { email: true } },
+          },
+        },
+        approver: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            positionTitle: true,
+            department: { select: { id: true, name: true } },
+            user: { select: { email: true } },
+          },
+        },
+      },
+    });
+    return rows;
+  }
+
+  static async setSecondApprover(
+    input: { employeeProfileId: number; approverProfileId: number },
+    auth: AuthContext
+  ) {
+    if (!this.isPrivileged(auth)) {
+      throw { statusCode: 403, message: "Only HR/Admin can assign second approvers" };
+    }
+    const employeeProfileId = Number(input.employeeProfileId);
+    const approverProfileId = Number(input.approverProfileId);
+    if (!Number.isFinite(employeeProfileId) || !Number.isFinite(approverProfileId)) {
+      throw { statusCode: 400, message: "employeeProfileId and approverProfileId are required" };
+    }
+    if (employeeProfileId === approverProfileId) {
+      throw { statusCode: 400, message: "An employee cannot be their own second approver" };
+    }
+    const [employee, approver] = await Promise.all([
+      prisma.profile.findUnique({ where: { id: employeeProfileId }, select: { id: true } }),
+      prisma.profile.findUnique({
+        where: { id: approverProfileId },
+        select: { id: true, status: true },
+      }),
+    ]);
+    if (!employee) throw { statusCode: 404, message: "Employee profile not found" };
+    if (!approver || approver.status !== "active") {
+      throw { statusCode: 400, message: "Second approver must be an active employee" };
+    }
+
+    const saved = await prisma.leaveSecondApprover.upsert({
+      where: { employeeProfileId },
+      create: {
+        employeeProfileId,
+        approverProfileId,
+        createdByProfileId: auth.profileId,
+        isActive: true,
+      },
+      update: {
+        approverProfileId,
+        createdByProfileId: auth.profileId,
+        isActive: true,
+      },
+    });
+
+    await this.logAudit(auth, "leave.second_approver_assigned", employeeProfileId, {
+      approverProfileId,
+    });
+    return saved;
+  }
+
+  static async removeSecondApprover(employeeProfileId: number, auth: AuthContext) {
+    if (!this.isPrivileged(auth)) {
+      throw { statusCode: 403, message: "Only HR/Admin can remove second approvers" };
+    }
+    await prisma.leaveSecondApprover.updateMany({
+      where: { employeeProfileId: Number(employeeProfileId) },
+      data: { isActive: false },
+    });
+    await this.logAudit(auth, "leave.second_approver_removed", Number(employeeProfileId));
+    return { removed: true };
+  }
+
+  static async processLeaveApprovalReminders() {
+    const now = new Date();
+    const startOfToday = new Date(now);
+    startOfToday.setUTCHours(0, 0, 0, 0);
+    const reminderCutoff = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+
+    const pendingSteps = await prisma.leaveApprovalStep.findMany({
+      where: {
+        decision: LeaveApprovalDecision.pending,
+        createdAt: { lte: reminderCutoff },
+        leaveRequest: { status: { in: PENDING_REQUEST_STATUSES } },
+      },
+      take: 200,
+      include: {
+        leaveRequest: { include: REQUEST_INCLUDE },
+      },
+    });
+
+    const systemAuth: AuthContext = {
+      userId: 0,
+      profileId: 0,
+      roleName: "system",
+      roles: ["system"],
+    };
+
+    let reminded = 0;
+    for (const step of pendingSteps) {
+      const alreadyReminded = await prisma.statusTransition.count({
+        where: {
+          entityType: "LeaveApprovalReminder",
+          entityId: step.id,
+          createdAt: { gte: startOfToday },
+        },
+      });
+      if (alreadyReminded > 0) continue;
+
+      await this.dispatchRequestNotification(
+        step.approverProfileId,
+        "Leave approval reminder",
+        `${step.leaveRequest.employee.firstName} ${step.leaveRequest.employee.lastName}'s ${step.leaveRequest.leaveType.name} request is still awaiting your approval.`,
+        step.leaveRequestId,
+        systemAuth
+      ).catch(() => null);
+
+      await prisma.statusTransition.create({
+        data: {
+          entityType: "LeaveApprovalReminder",
+          entityId: step.id,
+          fromStatus: "pending",
+          toStatus: "reminded",
+          reason: "daily_leave_approval_reminder",
+          metadata: { leaveRequestId: step.leaveRequestId },
+        },
+      }).catch(() => null);
+      reminded += 1;
+    }
+
+    return { reminded };
+  }
+
+  static async processDueSecondApproverSteps() {
+    const dueSteps = await prisma.leaveApprovalStep.findMany({
+      where: {
+        stageType: LeaveApprovalStageType.second_approver,
+        decision: LeaveApprovalDecision.pending,
+        dueAt: { lte: new Date() },
+      },
+      take: 100,
+      include: {
+        leaveRequest: { include: REQUEST_INCLUDE },
+      },
+    });
+
+    const systemAuth: AuthContext = {
+      userId: 0,
+      profileId: 0,
+      roleName: "system",
+      roles: ["system"],
+    };
+
+    for (const dueStep of dueSteps) {
+      if (
+        String(dueStep.leaveRequest.status) !==
+        LeaveRequestStatus.pending_second_approver_approval
+      ) {
+        continue;
+      }
+
+      const nextStep = dueStep.leaveRequest.approvalSteps.find(
+        (step) =>
+          step.decision === LeaveApprovalDecision.pending &&
+          step.stepNumber > dueStep.stepNumber
+      );
+
+      await prisma.$transaction(async (tx) => {
+        await tx.leaveApprovalStep.update({
+          where: { id: dueStep.id },
+          data: {
+            decision: LeaveApprovalDecision.skipped,
+            actedAt: new Date(),
+            notes: "Second approver deadline passed; automatically escalated.",
+          },
+        });
+
+        if (nextStep) {
+          await tx.leaveRequest.update({
+            where: { id: dueStep.leaveRequestId },
+            data: {
+              currentApproverProfileId: nextStep.approverProfileId,
+              status: resolveStatusForStage(nextStep.stageType),
+            },
+          });
+        }
+      });
+
+      if (nextStep) {
+        await this.dispatchRequestNotification(
+          nextStep.approverProfileId,
+          "Leave request escalated to you",
+          `${dueStep.leaveRequest.employee.firstName} ${dueStep.leaveRequest.employee.lastName}'s leave request was escalated after the second approver deadline.`,
+          dueStep.leaveRequestId,
+          systemAuth
+        ).catch(() => null);
+      }
+      await this.dispatchRequestNotification(
+        dueStep.leaveRequest.employeeProfileId,
+        "Leave request escalated",
+        `Your ${dueStep.leaveRequest.leaveType.name} request moved to the next approver because the second approver deadline passed.`,
+        dueStep.leaveRequestId,
+        systemAuth
+      ).catch(() => null);
+    }
+
+    return { processed: dueSteps.length };
   }
 
   static async listMyBalances(options: { year?: number } | undefined, auth: AuthContext) {
@@ -1899,7 +2192,8 @@ export class LeaveService {
         employee,
         policy,
         metrics.requestedHours,
-        today
+        today,
+        requiredNoticeValue
       );
       const initialStatus = steps.length > 0 ? resolveStatusForStage(steps[0].stageType) : LeaveRequestStatus.approved;
 
@@ -1964,6 +2258,7 @@ export class LeaveService {
             stageType: step.stageType,
             approverProfileId: step.approverProfileId,
             delegatedFromProfileId: step.delegatedFromProfileId,
+            dueAt: step.dueAt || null,
             decision: LeaveApprovalDecision.pending,
           })),
         });

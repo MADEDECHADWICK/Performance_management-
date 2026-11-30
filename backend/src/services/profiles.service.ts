@@ -23,8 +23,27 @@ interface ListOptions {
 
 interface UpdateProfileInput {
   firstName?: string;
+  middleName?: string | null;
   lastName?: string;
   phoneNumber?: string;
+  idNumber?: string | null;
+  nationalInsuranceNumber?: string | null;
+  kraPin?: string | null;
+  nssfNumber?: string | null;
+  dateOfBirth?: Date | string | null;
+  postalAddress?: string | null;
+  postalCode?: string | null;
+  alternativeContact?: string | null;
+  maritalStatus?: string | null;
+  children?: unknown;
+  numberOfChildren?: number | null;
+  emergencyContacts?: unknown;
+  beneficiaryContacts?: unknown;
+  bankDetails?: unknown;
+  helbLoan?: unknown;
+  professionalMemberships?: unknown;
+  residentialDetails?: unknown;
+  otherPersonalDisclosures?: unknown;
   profilePicture?: string;
   positionTitle?: string;
   hireDate?: Date | string | null;
@@ -245,9 +264,28 @@ export class ProfileService {
 
     const allowedFields = [
       'firstName',
+      'middleName',
       'lastName',
       'phoneNumber',
       'profilePicture',
+      'idNumber',
+      'nationalInsuranceNumber',
+      'kraPin',
+      'nssfNumber',
+      'dateOfBirth',
+      'postalAddress',
+      'postalCode',
+      'alternativeContact',
+      'maritalStatus',
+      'children',
+      'numberOfChildren',
+      'emergencyContacts',
+      'beneficiaryContacts',
+      'bankDetails',
+      'helbLoan',
+      'professionalMemberships',
+      'residentialDetails',
+      'otherPersonalDisclosures',
     ];
 
     // Privileged roles can update organization fields.
@@ -290,12 +328,27 @@ export class ProfileService {
       if (value !== undefined) {
         if (field === 'status') {
           updateData.status = normalizedStatus;
-        } else if (field === 'hireDate' || field === 'separationDate') {
-          updateData[field] = value ? new Date(value) : null;
+        } else if (
+          field === 'hireDate' ||
+          field === 'separationDate' ||
+          field === 'dateOfBirth'
+        ) {
+          updateData[field] = value ? new Date(value as string | number | Date) : null;
+        } else if (
+          ['middleName', 'idNumber', 'nationalInsuranceNumber', 'kraPin', 'nssfNumber', 'postalAddress', 'postalCode', 'alternativeContact'].includes(
+            field
+          )
+        ) {
+          updateData[field] = value ? String(value).trim() || null : null;
         } else {
           updateData[field] = value;
         }
       }
+    }
+
+    if (updateData.numberOfChildren !== undefined) {
+      updateData.numberOfChildren =
+        updateData.numberOfChildren === null ? null : Number(updateData.numberOfChildren);
     }
 
     if (updateData.standardDailyHours !== undefined) {

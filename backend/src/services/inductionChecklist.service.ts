@@ -4,13 +4,10 @@ import { NotificationService } from "./notifications.service";
 import { createAudit } from "../utils/audit";
 import {
   DEFAULT_INDUCTION_CHECKLIST_NAME,
-  getDefaultInductionTemplate,
+  buildDefaultInductionTemplate,
 } from "./inductionTemplateCatalog";
 import { EmployeeOnboardingCaseService } from "./employeeOnboardingCase.service";
-import {
-  findOnboardingPolicyDefinitionForChecklistItem,
-  onboardingPolicyPath,
-} from "./onboardingPolicyCatalog";
+import { OnboardingPoliciesService } from "./onboardingPolicies.service";
 
 export interface AuthContext {
   userId: number;
@@ -63,6 +60,18 @@ class InductionChecklistServiceClass {
     "copy_of_nssf_card",
     "passport_size_photos",
   ]);
+
+  private isLegacyPersonalDocumentItem(item: {
+    sectionKey?: string | null;
+    itemName?: string | null;
+  }) {
+    const sectionKey = this.normalizeChecklistKey(item.sectionKey);
+    const itemName = this.normalizeChecklistKey(item.itemName);
+    return (
+      (sectionKey === "employee_checklist" || sectionKey === "employee_file") &&
+      this.legacyEmployeeOwnedEmployeeFileItems.has(itemName)
+    );
+  }
 
   private getRoles(auth: AuthContext) {
     return (auth.roles ?? []).map((role) =>
@@ -135,21 +144,7 @@ class InductionChecklistServiceClass {
       ...checklist,
       items: checklist.items.map((item) => ({
         ...item,
-        ownerRole: findOnboardingPolicyDefinitionForChecklistItem(item.sectionKey, item.itemName)
-          ? "employee"
-          : this.resolveOwnerRoleForItem(item),
-        itemType: findOnboardingPolicyDefinitionForChecklistItem(item.sectionKey, item.itemName)
-          ? "policy_link"
-          : item.itemType,
-        resourceUrl:
-          item.resourceUrl ||
-          (() => {
-            const definition = findOnboardingPolicyDefinitionForChecklistItem(
-              item.sectionKey,
-              item.itemName
-            );
-            return definition ? onboardingPolicyPath(definition.slug) : null;
-          })(),
+        ownerRole: this.resolveOwnerRoleForItem(item),
       })),
     };
   }
@@ -351,17 +346,20 @@ class InductionChecklistServiceClass {
       throw err;
     }
 
-    const totalItems = checklist.items.length;
-    const completedItems = checklist.items.filter((item) => item.isCompleted).length;
+    const effectiveItems = checklist.items.filter(
+      (item) => !this.isLegacyPersonalDocumentItem(item)
+    );
+    const totalItems = effectiveItems.length;
+    const completedItems = effectiveItems.filter((item) => item.isCompleted).length;
     const completionPercent =
       totalItems > 0 ? Number(((completedItems / totalItems) * 100).toFixed(2)) : 0;
     const hasActivity =
       completedItems > 0 ||
-      checklist.items.some((item) => item.documentId || item.comments || item.completedAt) ||
+      effectiveItems.some((item) => item.documentId || item.comments || item.completedAt) ||
       Boolean(checklist.employeeAcknowledgedAt || checklist.hrSignedOffAt);
     const allItemsComplete = totalItems > 0 && completedItems === totalItems;
     const alreadyCompleted = checklist.status === ChecklistStatus.completed;
-    const allDocumentsAttached = checklist.items.every(
+    const allDocumentsAttached = effectiveItems.every(
       (item) => !item.requiresDocument || Boolean(item.documentId)
     );
 
@@ -412,8 +410,17 @@ class InductionChecklistServiceClass {
     return this.withResolvedChecklistItems(updated);
   }
 
-  getDefaultTemplate() {
-    return getDefaultInductionTemplate();
+  async getDefaultTemplate(auth: AuthContext) {
+    const sections = await OnboardingPoliciesService.list(auth);
+    return buildDefaultInductionTemplate(
+      sections.map((section) => ({
+        sectionKey: section.sectionKey,
+        sectionLabel: section.sectionLabel,
+        summary: section.summary || "",
+        orderIndex: section.orderIndex,
+        items: section.items,
+      }))
+    );
   }
 
   async createChecklist(input: CreateChecklistInput, auth: AuthContext) {
@@ -448,6 +455,16 @@ class InductionChecklistServiceClass {
       (err as any).statusCode = 404;
       throw err;
     }
+
+    await OnboardingPoliciesService.ensureDefaultSections();
+    const policySections = await prisma.onboardingPolicySection.findMany({
+      select: { sectionKey: true, documentId: true },
+    });
+    const sectionManualByKey = new Map(
+      policySections
+        .filter((section) => section.documentId)
+        .map((section) => [section.sectionKey, section.documentId as number])
+    );
 
     const onboardingCaseId =
       typeof input.onboardingCaseId === "number" && Number.isFinite(input.onboardingCaseId)
@@ -509,7 +526,11 @@ class InductionChecklistServiceClass {
           resourceUrl: item.resourceUrl,
           comments: item.comments,
           requiresDocument: item.requiresDocument,
-          documentId: item.documentId,
+          documentId:
+            item.documentId ??
+            (item.itemType === "task"
+              ? sectionManualByKey.get(item.sectionKey) ?? null
+              : null),
         })),
       });
 
@@ -693,6 +714,63 @@ class InductionChecklistServiceClass {
     return this.filterChecklistForViewer(refreshed, auth);
   }
 
+  async attachSectionDocument(
+    checklistId: number,
+    sectionKey: string,
+    documentId: number,
+    auth: AuthContext
+  ) {
+    if (!this.isPrivileged(auth)) {
+      const err = new Error("Forbidden");
+      (err as any).statusCode = 403;
+      throw err;
+    }
+
+    const checklist = await this.getChecklistOrThrow(checklistId);
+    const normalizedSection = this.normalizeChecklistKey(sectionKey);
+    const sectionItems = checklist.items.filter(
+      (item) =>
+        this.normalizeChecklistKey(item.sectionKey) === normalizedSection &&
+        item.itemType !== "document_upload" &&
+        !item.requiresDocument
+    );
+
+    if (!sectionItems.length) {
+      const err = new Error("Checklist section not found");
+      (err as any).statusCode = 404;
+      throw err;
+    }
+
+    const document = await prisma.document.findUnique({
+      where: { id: documentId },
+      select: { id: true },
+    });
+    if (!document) {
+      const err = new Error("Document not found");
+      (err as any).statusCode = 404;
+      throw err;
+    }
+
+    await prisma.inductionChecklistItem.updateMany({
+      where: { id: { in: sectionItems.map((item) => item.id) } },
+      data: { documentId },
+    });
+
+    await createAudit({
+      action: "attach_induction_section_document",
+      entity_type: "InductionChecklist",
+      entity_id: checklistId,
+      user_id: auth.userId,
+      metadata: {
+        sectionKey: normalizedSection,
+        documentId,
+        itemCount: sectionItems.length,
+      },
+    }).catch(() => null);
+
+    return this.getChecklistById(checklistId, auth);
+  }
+
   async updateEmployeeNote(
     checklistId: number,
     itemId: number,
@@ -807,7 +885,9 @@ class InductionChecklistServiceClass {
       throw err;
     }
 
-    const visibleItems = this.filterChecklistForViewer(checklist, auth).items;
+    const visibleItems = this.filterChecklistForViewer(checklist, auth).items.filter(
+      (item) => !this.isLegacyPersonalDocumentItem(item)
+    );
     if (!visibleItems.length || visibleItems.some((item) => !item.isCompleted)) {
       const err = new Error("Complete all induction items before acknowledging the checklist");
       (err as any).statusCode = 400;
@@ -862,7 +942,10 @@ class InductionChecklistServiceClass {
     }
 
     const checklist = await this.getChecklistOrThrow(checklistId);
-    if (!checklist.items.length || checklist.items.some((item) => !item.isCompleted)) {
+    const effectiveItems = checklist.items.filter(
+      (item) => !this.isLegacyPersonalDocumentItem(item)
+    );
+    if (!effectiveItems.length || effectiveItems.some((item) => !item.isCompleted)) {
       const err = new Error("All induction items must be complete before HR signoff");
       (err as any).statusCode = 400;
       throw err;

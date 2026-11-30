@@ -2,8 +2,10 @@ import { OnboardingStatus, Prisma, PrismaClient } from "@prisma/client";
 import prisma from "../prisma";
 import {
   DEFAULT_INDUCTION_CHECKLIST_NAME,
-  getDefaultInductionTemplate,
+  buildDefaultInductionTemplate,
+  type InductionTemplateItem,
 } from "./inductionTemplateCatalog";
+import { OnboardingPoliciesService } from "./onboardingPolicies.service";
 
 type DbClient = PrismaClient | Prisma.TransactionClient;
 
@@ -20,7 +22,43 @@ type EnsureOnboardingProvisioningInput = {
 const DEFAULT_CHECKLIST_NAME = DEFAULT_INDUCTION_CHECKLIST_NAME;
 const DEFAULT_ONBOARDING_DUE_DAYS = 14;
 const CHECKLIST_ASSIGNMENT_NOTIFICATION_TITLE = "Onboarding checklist assigned";
-const DEFAULT_CHECKLIST_ITEMS = getDefaultInductionTemplate().items;
+
+type DefaultChecklistDefinition = {
+  items: InductionTemplateItem[];
+  sectionManualByKey: Map<string, number>;
+};
+
+const loadDefaultChecklistDefinition = async (): Promise<DefaultChecklistDefinition> => {
+  await OnboardingPoliciesService.ensureDefaultSections();
+  const sections = await prisma.onboardingPolicySection.findMany({
+    orderBy: { orderIndex: "asc" },
+    select: {
+      sectionKey: true,
+      sectionLabel: true,
+      summary: true,
+      orderIndex: true,
+      items: true,
+      documentId: true,
+    },
+  });
+  const normalizedSections = sections.map((section) => ({
+    sectionKey: section.sectionKey,
+    sectionLabel: section.sectionLabel,
+    summary: section.summary || "",
+    orderIndex: section.orderIndex,
+    items: Array.isArray(section.items)
+      ? section.items.map((item) => String(item || "")).filter(Boolean)
+      : [],
+  }));
+  return {
+    items: buildDefaultInductionTemplate(normalizedSections).items,
+    sectionManualByKey: new Map(
+      sections
+        .filter((section) => section.documentId)
+        .map((section) => [section.sectionKey, section.documentId as number])
+    ),
+  };
+};
 
 const onboardingDueDate = (baseDate?: Date | null) => {
   if (baseDate) return baseDate;
@@ -37,9 +75,13 @@ const isProfileOnboardingComplete = (profile: {
   profile.onboardingChecklistCompleted &&
   profile.inductionCompleted;
 
-const createDefaultChecklistItems = async (db: DbClient, checklistId: number) => {
+const createDefaultChecklistItems = async (
+  db: DbClient,
+  checklistId: number,
+  definition: DefaultChecklistDefinition
+) => {
   await db.inductionChecklistItem.createMany({
-    data: DEFAULT_CHECKLIST_ITEMS.map((item, index) => ({
+    data: definition.items.map((item, index) => ({
       checklistId,
       itemName: item.itemName,
       description: item.description,
@@ -50,6 +92,8 @@ const createDefaultChecklistItems = async (db: DbClient, checklistId: number) =>
       requiresDocument: item.requiresDocument ?? false,
       itemType: item.itemType ?? "task",
       resourceUrl: item.resourceUrl ?? null,
+      documentId:
+        item.itemType === "task" ? definition.sectionManualByKey.get(item.sectionKey) ?? null : null,
       comments: item.comments ?? null,
       isCompleted: false,
       completedByProfileId: null,
@@ -94,6 +138,7 @@ const ensureChecklistForOnboardingCase = async (params: {
   dueDate?: Date | null;
 }) => {
   const { db, onboardingCaseId, profileId, assignedByProfileId, dueDate } = params;
+  const defaultDefinition = await loadDefaultChecklistDefinition();
 
   let checklist = await db.inductionChecklist.findUnique({
     where: { onboardingCaseId },
@@ -150,7 +195,7 @@ const ensureChecklistForOnboardingCase = async (params: {
         employeeProfileId: profileId,
         checklistName: DEFAULT_CHECKLIST_NAME,
         status: "pending",
-        totalItems: DEFAULT_CHECKLIST_ITEMS.length,
+        totalItems: defaultDefinition.items.length,
         completedItems: 0,
         completionPercent: 0,
         assignedByProfileId: assignedByProfileId ?? null,
@@ -200,12 +245,12 @@ const ensureChecklistForOnboardingCase = async (params: {
   });
 
   if (itemCount === 0) {
-    await createDefaultChecklistItems(db, checklist.id);
+    await createDefaultChecklistItems(db, checklist.id, defaultDefinition);
     await db.inductionChecklist.update({
       where: { id: checklist.id },
       data: {
         status: "pending",
-        totalItems: DEFAULT_CHECKLIST_ITEMS.length,
+        totalItems: defaultDefinition.items.length,
         completedItems: 0,
         completionPercent: 0,
         completedAt: null,

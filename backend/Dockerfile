@@ -12,9 +12,10 @@ RUN npm ci
 COPY tsconfig.json prisma.config.ts ./
 COPY prisma ./prisma
 COPY src ./src
-COPY lib ./lib
 
-RUN npx prisma generate && npm run build
+RUN DATABASE_URL=postgresql://build:build@localhost:5432/build?schema=public \
+    DIRECT_DATABASE_URL=postgresql://build:build@localhost:5432/build?schema=public \
+    npx prisma generate && npm run build
 
 ENV NODE_ENV=production
 EXPOSE 4000

@@ -848,6 +848,55 @@ class EmployeeOnboardingCaseServiceImpl {
     return { acknowledged: true, summary };
   }
 
+  async notifyUpdate(caseId: number, auth: AuthContext, message?: string) {
+    const record = await prisma.employeeOnboardingCase.findUnique({
+      where: { id: caseId },
+      select: {
+        id: true,
+        profileId: true,
+        hrOwnerProfileId: true,
+        reviewStatus: true,
+        employee: { select: { firstName: true, lastName: true } },
+      },
+    });
+
+    if (!record) {
+      const err = new Error("Onboarding case not found");
+      (err as any).statusCode = 404;
+      throw err;
+    }
+    if (!record.profileId || record.profileId !== auth.profileId) {
+      const err = new Error("Only the assigned employee can update onboarding");
+      (err as any).statusCode = 403;
+      throw err;
+    }
+
+    const employeeName = record.employee
+      ? `${record.employee.firstName} ${record.employee.lastName}`.trim()
+      : "An employee";
+
+    await this.notifyHrForCase(
+      record,
+      {
+        title: "Onboarding details updated",
+        message:
+          String(message || "").trim() ||
+          `${employeeName} updated personal details or documents during onboarding.`,
+      },
+      auth
+    );
+
+    await createAudit({
+      action: "onboarding.employee_updated",
+      entity_type: "EmployeeOnboardingCase",
+      entity_id: caseId,
+      user_id: auth.userId,
+      metadata: { employeeProfileId: record.profileId },
+    }).catch(() => null);
+
+    return { notified: true };
+  }
+
   async submitDocuments(caseId: number, auth: AuthContext) {
     const record = await prisma.employeeOnboardingCase.findUnique({
       where: { id: caseId },
@@ -1110,6 +1159,7 @@ class EmployeeOnboardingCaseServiceImpl {
                 sectionKey: true,
                 ownerRole: true,
                 isCompleted: true,
+                documentId: true,
               },
             },
           },
@@ -1168,6 +1218,25 @@ class EmployeeOnboardingCaseServiceImpl {
       (err as any).statusCode = 400;
       (err as any).details = {
         missingPolicies: missingPolicies.map((item) => item.itemName),
+      };
+      throw err;
+    }
+
+    const missingHrDocuments =
+      record.inductionChecklist?.items.filter(
+        (item) =>
+          isDocumentItem(item) &&
+          String(item.ownerRole || "").toLowerCase() === "hr" &&
+          Boolean(item.requiresDocument) &&
+          !item.documentId
+      ) || [];
+    if (missingHrDocuments.length > 0) {
+      const err = new Error(
+        "Upload all required HR documents before finalizing onboarding"
+      );
+      (err as any).statusCode = 400;
+      (err as any).details = {
+        missingHrDocuments: missingHrDocuments.map((item) => item.itemName),
       };
       throw err;
     }

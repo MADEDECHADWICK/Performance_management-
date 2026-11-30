@@ -371,21 +371,28 @@ const onboardUser = async (req: AuthRequest, res: any) => {
     }
 
     const resolvedRoleId = parsePositiveInt(positionRoleId ?? roleId ?? role_id);
-    if (resolvedRoleId) {
-      const billingRole = await prisma.positionRole.findUnique({
-        where: { id: resolvedRoleId },
-        select: { id: true, isActive: true },
-      });
-      if (!billingRole || !billingRole.isActive) {
-        return res.status(400).json({ error: "Selected billing role is invalid or inactive" });
-      }
+    const billingRole = resolvedRoleId
+      ? await prisma.positionRole.findUnique({
+          where: { id: resolvedRoleId },
+          select: {
+            id: true,
+            name: true,
+            isActive: true,
+            billingRate: true,
+            billableThreshold: true,
+          },
+        })
+      : null;
+    if (resolvedRoleId && (!billingRole || !billingRole.isActive)) {
+      return res.status(400).json({ error: "Selected billing role is invalid or inactive" });
     }
 
     const resolvedDepartmentId = parsePositiveInt(departmentId ?? department_id);
     const resolvedManagerId = parsePositiveInt(managerId ?? manager_id);
     const resolvedHireDate = parseDateValue(hireDate ?? hire_date);
     const resolvedStatus = resolveEmployeeStatus(status);
-    const resolvedPosition = String(position || "").trim() || null;
+    const resolvedPosition =
+      billingRole?.name || String(position || "").trim() || null;
     const resolvedPhone = String(phone || "").trim() || null;
 
     const parseThresholdPercent = (value: unknown, fallback: number) => {
@@ -397,7 +404,10 @@ const onboardUser = async (req: AuthRequest, res: any) => {
       const parsed = Number(standardDailyHours);
       return Number.isFinite(parsed) && parsed > 0 && parsed <= 24 ? parsed : 8;
     })();
-    const resolvedBillablePercent = parseThresholdPercent(billableTargetPercent, 80);
+    const resolvedBillablePercent = parseThresholdPercent(
+      billableTargetPercent,
+      billingRole ? Number(billingRole.billableThreshold) * 100 : 80
+    );
     const resolvedNonBillablePercent = parseThresholdPercent(
       nonBillableTargetPercent,
       Math.max(0, 100 - resolvedBillablePercent)

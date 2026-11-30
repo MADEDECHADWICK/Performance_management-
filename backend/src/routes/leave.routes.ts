@@ -37,6 +37,30 @@ router.get(
 );
 
 router.get(
+  "/second-approvers",
+  authMiddleware,
+  loadProfile,
+  requireModuleAccess("leave", "admin"),
+  LeaveController.listSecondApprovers
+);
+
+router.put(
+  "/second-approvers",
+  authMiddleware,
+  loadProfile,
+  requireModuleAccess("leave", "admin"),
+  LeaveController.setSecondApprover
+);
+
+router.delete(
+  "/second-approvers/:employeeProfileId",
+  authMiddleware,
+  loadProfile,
+  requireModuleAccess("leave", "admin"),
+  LeaveController.removeSecondApprover
+);
+
+router.get(
   "/requests",
   authMiddleware,
   loadProfile,

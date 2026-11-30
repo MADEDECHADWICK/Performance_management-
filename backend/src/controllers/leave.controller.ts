@@ -27,6 +27,48 @@ export class LeaveController {
     }
   }
 
+  static async listSecondApprovers(req: AuthRequest, res: Response): Promise<void> {
+    try {
+      const rows = await LeaveService.listSecondApprovers(buildAuthContext(req));
+      res.json(successResponse(rows, "Second approvers retrieved"));
+    } catch (error: any) {
+      res.status(error.statusCode || 500).json(
+        errorResponse(error.message, error.statusCode || 500, error.details)
+      );
+    }
+  }
+
+  static async setSecondApprover(req: AuthRequest, res: Response): Promise<void> {
+    try {
+      const saved = await LeaveService.setSecondApprover(
+        {
+          employeeProfileId: Number(req.body?.employeeProfileId ?? req.body?.employee_profile_id),
+          approverProfileId: Number(req.body?.approverProfileId ?? req.body?.approver_profile_id),
+        },
+        buildAuthContext(req)
+      );
+      res.json(successResponse(saved, "Second approver assigned"));
+    } catch (error: any) {
+      res.status(error.statusCode || 400).json(
+        errorResponse(error.message, error.statusCode || 400, error.details)
+      );
+    }
+  }
+
+  static async removeSecondApprover(req: AuthRequest, res: Response): Promise<void> {
+    try {
+      const result = await LeaveService.removeSecondApprover(
+        Number(req.params.employeeProfileId),
+        buildAuthContext(req)
+      );
+      res.json(successResponse(result, "Second approver removed"));
+    } catch (error: any) {
+      res.status(error.statusCode || 400).json(
+        errorResponse(error.message, error.statusCode || 400, error.details)
+      );
+    }
+  }
+
   static async listLeaveRequests(req: AuthRequest, res: Response): Promise<void> {
     try {
       const page = Number(req.query.page) || 1;

@@ -132,6 +132,12 @@ router.post(
  * Employee submits the full onboarding assessment after reading all policies.
  */
 router.post(
+  "/:caseId/notify-update",
+  authenticated(),
+  EmployeeOnboardingCaseController.notifyUpdate
+);
+
+router.post(
   "/:caseId/submit",
   authenticated(),
   EmployeeOnboardingCaseController.submit

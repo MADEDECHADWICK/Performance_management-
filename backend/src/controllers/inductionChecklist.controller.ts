@@ -12,7 +12,7 @@ const authFromReq = (req: AuthRequest) => ({
 export class InductionChecklistController {
   static async getDefaultTemplate(req: AuthRequest, res: Response) {
     try {
-      const template = InductionChecklistService.getDefaultTemplate();
+      const template = await InductionChecklistService.getDefaultTemplate(authFromReq(req));
       res.json(successResponse(template, "Default induction template retrieved"));
     } catch (e: any) {
       console.error("InductionChecklistController.getDefaultTemplate error:", e);
@@ -101,6 +101,32 @@ export class InductionChecklistController {
     } catch (e: any) {
       console.error("InductionChecklistController.attachDocument error:", e);
       res.status(e.statusCode ?? 400).json(errorResponse(e.message ?? "Failed to attach document", e.statusCode ?? 400));
+    }
+  }
+
+  static async attachSectionDocument(req: AuthRequest, res: Response) {
+    try {
+      const checklistId = Number(req.params.checklistId);
+      const sectionKey = String(req.params.sectionKey || "");
+      const documentId = Number(req.body.documentId);
+
+      if (!Number.isFinite(documentId)) {
+        return res.status(400).json(errorResponse("documentId is required", 400));
+      }
+
+      const updated = await InductionChecklistService.attachSectionDocument(
+        checklistId,
+        sectionKey,
+        documentId,
+        authFromReq(req)
+      );
+
+      res.json(successResponse(updated, "Section manual attached"));
+    } catch (e: any) {
+      console.error("InductionChecklistController.attachSectionDocument error:", e);
+      res
+        .status(e.statusCode ?? 400)
+        .json(errorResponse(e.message ?? "Failed to attach section manual", e.statusCode ?? 400));
     }
   }
 

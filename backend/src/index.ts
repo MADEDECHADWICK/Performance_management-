@@ -7,6 +7,7 @@ import { JobOverdueNotificationService } from "./services/jobOverdueNotification
 import { assertRuntimeConfig, runtimeConfig } from "./config/env";
 import { logger, toLogContext } from "./lib/logger";
 import { ObservabilityService } from "./services/observability.service";
+import LeaveService from "./services/leave.service";
 
 assertRuntimeConfig();
 
@@ -19,6 +20,16 @@ ObservabilityService.startMonitoring();
 void backgroundJobsService.initialize();
 NotificationOutboxService.startWorker();
 JobOverdueNotificationService.startWorker();
+
+const leaveDeadlineTimer = setInterval(() => {
+  LeaveService.processDueSecondApproverSteps().catch((error) => {
+    logger.error("leave_second_approver_escalation_failed", toLogContext(error));
+  });
+  LeaveService.processLeaveApprovalReminders().catch((error) => {
+    logger.error("leave_approval_reminders_failed", toLogContext(error));
+  });
+}, 5 * 60 * 1000);
+leaveDeadlineTimer.unref();
 
 if (
   runtimeConfig.nodeEnv === "production" &&
@@ -72,8 +83,9 @@ const shutdown = () => {
   void backgroundJobsService.shutdown().catch((error) => {
     logger.error("background_jobs_shutdown_failed", toLogContext(error));
   });
+  clearInterval(leaveDeadlineTimer);
   NotificationOutboxService.stopWorker();
-JobOverdueNotificationService.stopWorker();
+  JobOverdueNotificationService.stopWorker();
 };
 
 process.on("SIGINT", shutdown);

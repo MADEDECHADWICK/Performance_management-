@@ -71,6 +71,7 @@ enum LeaveAccrualFrequency {
 }
 
 enum LeaveRequestStatus {
+  pending_second_approver_approval
   pending_manager_approval
   pending_partner_approval
   pending_hr_approval
@@ -87,6 +88,7 @@ enum LeaveApprovalDecision {
 }
 
 enum LeaveApprovalStageType {
+  second_approver
   manager
   partner
   hr
@@ -855,6 +857,7 @@ model PositionRole {
 
   billingRate Decimal @default(0) @map("billing_rate") @db.Decimal(12, 2)
   costRate    Decimal @default(0) @map("cost_rate") @db.Decimal(12, 2)
+  billableThreshold Decimal @default(0.8) @map("billable_threshold") @db.Decimal(5, 4)
 
   isActive      Boolean @default(true) @map("is_active")
   defaultAccess Json    @default(dbgenerated("'[]'::jsonb")) @map("default_access")
@@ -884,9 +887,25 @@ model Profile {
   profilePicture String? @map("profile_picture")
 
   employeeId  String?   @unique @map("employee_id")
+  idNumber    String?   @unique @map("id_number")
+  nationalInsuranceNumber String? @unique @map("national_insurance_number")
   kraPin      String?   @unique @map("kra_pin")
   nssfNumber  String?   @unique @map("nssf_number")
   dateOfBirth DateTime? @map("date_of_birth")
+  postalAddress String? @map("postal_address")
+  postalCode String? @map("postal_code")
+  alternativeContact String? @map("alternative_contact")
+
+  maritalStatus             String? @map("marital_status")
+  children                  Json?   @map("children")
+  numberOfChildren          Int?    @map("number_of_children")
+  emergencyContacts         Json?   @map("emergency_contacts")
+  beneficiaryContacts       Json?   @map("beneficiary_contacts")
+  bankDetails               Json?   @map("bank_details")
+  helbLoan                  Json?   @map("helb_loan")
+  professionalMemberships   Json?   @map("professional_memberships")
+  residentialDetails        Json?   @map("residential_details")
+  otherPersonalDisclosures  Json?   @map("other_personal_disclosures")
 
   status        EmployeeStatus @default(active)
   positionTitle String?        @map("position_title")
@@ -978,7 +997,10 @@ model Profile {
   leavePolicyAssignments                LeavePolicyAssignment[]        @relation("LeavePolicyAssignmentProfile")
   leaveDelegationsAsApprover            LeaveDelegation[]              @relation("LeaveDelegationApprover")
   leaveDelegationsAsDelegate            LeaveDelegation[]              @relation("LeaveDelegationDelegate")
-  leaveDelegationsCreated               LeaveDelegation[]              @relation("LeaveDelegationCreatedBy")
+  leaveDelegationsCreated               LeaveDelegation[]               @relation("LeaveDelegationCreatedBy")
+  leaveSecondApproverAsEmployee         LeaveSecondApprover?            @relation("LeaveSecondApproverEmployee")
+  leaveSecondApproverAsApprover         LeaveSecondApprover[]           @relation("LeaveSecondApproverApprover")
+  leaveSecondApproversCreated           LeaveSecondApprover[]           @relation("LeaveSecondApproverCreatedBy")
   requisitionsRequested                 RequisitionRequest[]           @relation("RequisitionRequester")
   requisitionsCurrentApprover           RequisitionRequest[]           @relation("RequisitionCurrentApprover")
   requisitionApprovalStepsAssigned      RequisitionApprovalStep[]      @relation("RequisitionApprovalStepApprover")
@@ -1016,8 +1038,6 @@ model Profile {
 
   inductionChecklistsAsEmployee           InductionChecklist[]            @relation("InductionChecklistEmployee")
   inductionChecklistsAsAssigner           InductionChecklist[]            @relation("InductionChecklistAssigner")
-  onboardingPoliciesCreated               OnboardingPolicy[]              @relation("OnboardingPolicyCreatedBy")
-  onboardingPoliciesUpdated               OnboardingPolicy[]              @relation("OnboardingPolicyUpdatedBy")
   clientOnboardingChecklistsAssigned      ClientOnboardingChecklist[]     @relation("ClientOnboardingChecklistAssigner")
   clientOnboardingChecklistItemsCompleted ClientOnboardingChecklistItem[] @relation("ClientOnboardingChecklistItemCompletedBy")
   trainingRecordsAsEmployee               TrainingRecord[]                @relation("TrainingRecordEmployee")
@@ -1285,6 +1305,23 @@ model LeaveDelegation {
   @@map("leave_delegations")
 }
 
+model LeaveSecondApprover {
+  id                Int      @id @default(autoincrement())
+  employeeProfileId Int      @unique @map("employee_profile_id")
+  approverProfileId Int      @map("approver_profile_id")
+  createdByProfileId Int?    @map("created_by_profile_id")
+  isActive          Boolean  @default(true) @map("is_active")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  employee Profile  @relation("LeaveSecondApproverEmployee", fields: [employeeProfileId], references: [id], onDelete: Cascade)
+  approver Profile  @relation("LeaveSecondApproverApprover", fields: [approverProfileId], references: [id], onDelete: Cascade)
+  createdBy Profile? @relation("LeaveSecondApproverCreatedBy", fields: [createdByProfileId], references: [id], onDelete: SetNull)
+
+  @@index([approverProfileId, isActive])
+  @@map("leave_second_approvers")
+}
+
 model LeaveRequest {
   id Int @id @default(autoincrement())
 
@@ -1346,7 +1383,8 @@ model LeaveApprovalStep {
   stageType              LeaveApprovalStageType @map("stage_type")
   approverProfileId      Int                    @map("approver_profile_id")
   delegatedFromProfileId Int?                   @map("delegated_from_profile_id")
-  decision               LeaveApprovalDecision  @default(pending)
+  decision               LeaveApprovalDecision @default(pending)
+  dueAt                  DateTime?              @map("due_at")
   notes                  String?                @db.Text
   actedAt                DateTime?              @map("acted_at")
 
@@ -1843,33 +1881,21 @@ model InductionChecklistItem {
   @@map("induction_checklist_items")
 }
 
-model OnboardingPolicy {
-  id      Int     @id @default(autoincrement())
-  slug    String  @unique
-  title   String
-  summary String? @db.Text
-  content String? @db.Text
+model OnboardingPolicySection {
+  id           Int      @id @default(autoincrement())
+  sectionKey   String   @unique @map("section_key")
+  sectionLabel String   @map("section_label")
+  summary      String?  @db.Text
+  orderIndex   Int      @default(0) @map("order_index")
+  items        Json     @default("[]")
+  documentId   Int?     @map("document_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
 
-  sectionKey   String @default("general") @map("section_key")
-  sectionLabel String @default("General") @map("section_label")
-  orderIndex   Int    @default(0) @map("order_index")
+  document Document? @relation("OnboardingSectionManual", fields: [documentId], references: [id], onDelete: SetNull)
 
-  requiresAcknowledgement Boolean   @default(true) @map("requires_acknowledgement")
-  isActive                Boolean   @default(true) @map("is_active")
-  isPublished             Boolean   @default(true) @map("is_published")
-  publishedAt             DateTime? @map("published_at")
-
-  createdByProfileId Int?     @map("created_by_profile_id")
-  updatedByProfileId Int?     @map("updated_by_profile_id")
-  createdAt          DateTime @default(now()) @map("created_at")
-  updatedAt          DateTime @updatedAt @map("updated_at")
-
-  createdBy Profile? @relation("OnboardingPolicyCreatedBy", fields: [createdByProfileId], references: [id], onDelete: SetNull)
-  updatedBy Profile? @relation("OnboardingPolicyUpdatedBy", fields: [updatedByProfileId], references: [id], onDelete: SetNull)
-
-  @@index([sectionKey, orderIndex])
-  @@index([isPublished, isActive])
-  @@map("onboarding_policies")
+  @@index([orderIndex])
+  @@map("onboarding_policy_sections")
 }
 
 // =============================
@@ -1945,7 +1971,8 @@ model Document {
   engagementLetters EngagementLetter[] @relation("EngagementLetterDocument")
 
   candidateOfferLetters                RecruitmentCandidate[]          @relation("CandidateOfferLetter")
-  checklistItemDocs                    InductionChecklistItem[]        @relation("ChecklistItemDocument")
+  checklistItemDocs                    InductionChecklistItem[]         @relation("ChecklistItemDocument")
+  onboardingPolicySections             OnboardingPolicySection[]        @relation("OnboardingSectionManual")
   clientOnboardingChecklistItemDocs    ClientOnboardingChecklistItem[] @relation("ClientOnboardingChecklistItemDocument")
   offboardingItemDocs                  OffboardingChecklistItem[]      @relation("OffboardingItemDocument")
   learningModuleDocuments              LearningModule[]                @relation("LearningModuleDocument")

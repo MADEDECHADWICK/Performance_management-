@@ -20,12 +20,52 @@ const updateProfileValidators = [
     .trim()
     .isLength({ min: 1, max: 50 })
     .withMessage('firstName must be 1-50 characters'),
+  body('middleName')
+    .optional({ nullable: true })
+    .isString()
+    .trim()
+    .isLength({ max: 50 })
+    .withMessage('middleName must not exceed 50 characters'),
   body('lastName')
     .optional()
     .isString()
     .trim()
     .isLength({ min: 1, max: 50 })
     .withMessage('lastName must be 1-50 characters'),
+  body('idNumber')
+    .optional({ nullable: true })
+    .isString()
+    .trim()
+    .isLength({ max: 50 }),
+  body('nationalInsuranceNumber')
+    .optional({ nullable: true })
+    .isString()
+    .trim()
+    .isLength({ max: 50 }),
+  body('kraPin')
+    .optional({ nullable: true })
+    .isString()
+    .trim()
+    .isLength({ max: 50 }),
+  body('nssfNumber')
+    .optional({ nullable: true })
+    .isString()
+    .trim()
+    .isLength({ max: 50 }),
+  body('dateOfBirth').optional({ nullable: true }).isISO8601(),
+  body('postalAddress').optional({ nullable: true }).isString().trim().isLength({ max: 255 }),
+  body('postalCode').optional({ nullable: true }).isString().trim().isLength({ max: 20 }),
+  body('alternativeContact').optional({ nullable: true }).isString().trim().isLength({ max: 50 }),
+  body('maritalStatus').optional({ nullable: true }).isString().trim().isLength({ max: 50 }),
+  body('children').optional({ nullable: true }).isArray(),
+  body('numberOfChildren').optional({ nullable: true }).isInt({ min: 0, max: 50 }).toInt(),
+  body('emergencyContacts').optional({ nullable: true }).isArray(),
+  body('beneficiaryContacts').optional({ nullable: true }).isArray(),
+  body('bankDetails').optional({ nullable: true }).isObject(),
+  body('helbLoan').optional({ nullable: true }).isObject(),
+  body('professionalMemberships').optional({ nullable: true }).isArray(),
+  body('residentialDetails').optional({ nullable: true }).isObject(),
+  body('otherPersonalDisclosures').optional({ nullable: true }).isObject(),
   body('phoneNumber')
     .optional()
     .isString()

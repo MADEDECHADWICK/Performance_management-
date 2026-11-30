@@ -1,6 +1,6 @@
 import prisma from "../prisma";
 import { createAudit } from "../utils/audit";
-import { DEFAULT_ONBOARDING_POLICY_DEFINITIONS } from "./onboardingPolicyCatalog";
+import { DEFAULT_ONBOARDING_POLICY_SECTIONS } from "./onboardingPolicyCatalog";
 
 export interface OnboardingPolicyAuthContext {
   userId: number;
@@ -8,27 +8,17 @@ export interface OnboardingPolicyAuthContext {
   roles?: string[];
 }
 
-export interface UpsertOnboardingPolicyInput {
-  title: string;
-  slug?: string;
-  summary?: string | null;
-  content?: string | null;
-  sectionKey?: string;
+export interface UpdateOnboardingPolicySectionInput {
   sectionLabel?: string;
+  summary?: string | null;
   orderIndex?: number;
-  requiresAcknowledgement?: boolean;
-  isActive?: boolean;
-  isPublished?: boolean;
+  items?: string[];
 }
 
-const normalizeSlug = (value: string) =>
-  String(value || "")
-    .trim()
-    .toLowerCase()
-    .replace(/&/g, " and ")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .replace(/-{2,}/g, "-");
+const toItems = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? value.map((item) => String(item || "").trim()).filter(Boolean)
+    : [];
 
 class OnboardingPoliciesServiceImpl {
   private isPrivileged(auth: OnboardingPolicyAuthContext) {
@@ -41,202 +31,80 @@ class OnboardingPoliciesServiceImpl {
     return roles.includes("super_admin") || roles.includes("hr");
   }
 
-  private async ensureDefaultPolicies() {
-    const existing = await prisma.onboardingPolicy.findMany({
-      select: { slug: true },
+  async ensureDefaultSections() {
+    const existing = await prisma.onboardingPolicySection.findMany({
+      select: { sectionKey: true },
     });
-    const existingSlugs = new Set(existing.map((row) => row.slug));
-    const missing = DEFAULT_ONBOARDING_POLICY_DEFINITIONS.filter(
-      (definition) => !existingSlugs.has(definition.slug)
+    const existingKeys = new Set(existing.map((row) => row.sectionKey));
+    const missing = DEFAULT_ONBOARDING_POLICY_SECTIONS.filter(
+      (definition) => !existingKeys.has(definition.sectionKey)
     );
-    if (missing.length === 0) {
-      return;
-    }
+    if (!missing.length) return;
 
-    await prisma.onboardingPolicy.createMany({
+    await prisma.onboardingPolicySection.createMany({
       data: missing.map((definition) => ({
-        slug: definition.slug,
-        title: definition.title,
-        summary: definition.summary,
-        content: definition.content,
         sectionKey: definition.sectionKey,
         sectionLabel: definition.sectionLabel,
+        summary: definition.summary,
         orderIndex: definition.orderIndex,
-        requiresAcknowledgement: true,
-        isActive: true,
-        isPublished: true,
-        publishedAt: new Date(),
+        items: definition.items,
       })),
       skipDuplicates: true,
     });
   }
 
-  private selectPolicy() {
+  private selectSection() {
     return {
       id: true,
-      slug: true,
-      title: true,
-      summary: true,
-      content: true,
       sectionKey: true,
       sectionLabel: true,
+      summary: true,
       orderIndex: true,
-      requiresAcknowledgement: true,
-      isActive: true,
-      isPublished: true,
-      publishedAt: true,
+      items: true,
+      documentId: true,
       createdAt: true,
       updatedAt: true,
-      createdByProfileId: true,
-      updatedByProfileId: true,
-      createdBy: {
+      document: {
         select: {
-          firstName: true,
-          lastName: true,
-        },
-      },
-      updatedBy: {
-        select: {
-          firstName: true,
-          lastName: true,
+          id: true,
+          fileName: true,
+          filePath: true,
+          mimeType: true,
         },
       },
     } as const;
   }
 
-  private async getPolicyOrThrow(
-    where: { id?: number; slug?: string },
-    auth?: OnboardingPolicyAuthContext
-  ) {
-    await this.ensureDefaultPolicies();
-    const policy = await prisma.onboardingPolicy.findFirst({
-      where: {
-        ...(where.id ? { id: where.id } : {}),
-        ...(where.slug ? { slug: where.slug } : {}),
-        ...(auth && !this.isPrivileged(auth) ? { isActive: true, isPublished: true } : {}),
-      },
-      select: this.selectPolicy(),
-    });
+  private normalizeSection(row: any) {
+    return { ...row, items: toItems(row.items) };
+  }
 
-    if (!policy) {
-      const err = new Error("Onboarding policy not found");
+  async list(_auth: OnboardingPolicyAuthContext) {
+    await this.ensureDefaultSections();
+    const sections = await prisma.onboardingPolicySection.findMany({
+      orderBy: [{ orderIndex: "asc" }, { sectionLabel: "asc" }],
+      select: this.selectSection(),
+    });
+    return sections.map((section) => this.normalizeSection(section));
+  }
+
+  async getBySectionKey(sectionKey: string, _auth: OnboardingPolicyAuthContext) {
+    await this.ensureDefaultSections();
+    const section = await prisma.onboardingPolicySection.findUnique({
+      where: { sectionKey },
+      select: this.selectSection(),
+    });
+    if (!section) {
+      const err = new Error("Onboarding policy section not found");
       (err as any).statusCode = 404;
       throw err;
     }
-
-    return {
-      ...policy,
-      createdByName: policy.createdBy
-        ? `${policy.createdBy.firstName} ${policy.createdBy.lastName}`.trim()
-        : null,
-      updatedByName: policy.updatedBy
-        ? `${policy.updatedBy.firstName} ${policy.updatedBy.lastName}`.trim()
-        : null,
-    };
+    return this.normalizeSection(section);
   }
 
-  async list(auth: OnboardingPolicyAuthContext) {
-    await this.ensureDefaultPolicies();
-    const policies = await prisma.onboardingPolicy.findMany({
-      where: this.isPrivileged(auth) ? undefined : { isActive: true, isPublished: true },
-      orderBy: [{ orderIndex: "asc" }, { title: "asc" }],
-      select: this.selectPolicy(),
-    });
-
-    return policies.map((policy) => ({
-      ...policy,
-      createdByName: policy.createdBy
-        ? `${policy.createdBy.firstName} ${policy.createdBy.lastName}`.trim()
-        : null,
-      updatedByName: policy.updatedBy
-        ? `${policy.updatedBy.firstName} ${policy.updatedBy.lastName}`.trim()
-        : null,
-    }));
-  }
-
-  async getById(policyId: number, auth: OnboardingPolicyAuthContext) {
-    return this.getPolicyOrThrow({ id: policyId }, auth);
-  }
-
-  async getBySlug(slug: string, auth: OnboardingPolicyAuthContext) {
-    return this.getPolicyOrThrow({ slug: normalizeSlug(slug) }, auth);
-  }
-
-  async create(input: UpsertOnboardingPolicyInput, auth: OnboardingPolicyAuthContext) {
-    if (!this.isPrivileged(auth)) {
-      const err = new Error("Forbidden");
-      (err as any).statusCode = 403;
-      throw err;
-    }
-
-    const title = String(input.title || "").trim();
-    if (!title) {
-      const err = new Error("Title is required");
-      (err as any).statusCode = 400;
-      throw err;
-    }
-
-    const slug = normalizeSlug(input.slug || title);
-    if (!slug) {
-      const err = new Error("A valid slug is required");
-      (err as any).statusCode = 400;
-      throw err;
-    }
-
-    const duplicate = await prisma.onboardingPolicy.findUnique({
-      where: { slug },
-      select: { id: true },
-    });
-    if (duplicate) {
-      const err = new Error("A policy with this slug already exists");
-      (err as any).statusCode = 409;
-      throw err;
-    }
-
-    const created = await prisma.onboardingPolicy.create({
-      data: {
-        slug,
-        title,
-        summary: String(input.summary || "").trim() || null,
-        content: String(input.content || "").trim() || null,
-        sectionKey: String(input.sectionKey || "general").trim() || "general",
-        sectionLabel: String(input.sectionLabel || "General").trim() || "General",
-        orderIndex:
-          typeof input.orderIndex === "number" && Number.isFinite(input.orderIndex)
-            ? input.orderIndex
-            : 0,
-        requiresAcknowledgement: input.requiresAcknowledgement ?? true,
-        isActive: input.isActive ?? true,
-        isPublished: input.isPublished ?? true,
-        publishedAt: input.isPublished === false ? null : new Date(),
-        createdByProfileId: auth.profileId,
-        updatedByProfileId: auth.profileId,
-      },
-      select: this.selectPolicy(),
-    });
-
-    await createAudit({
-      action: "create_onboarding_policy",
-      entity_type: "OnboardingPolicy",
-      entity_id: created.id,
-      user_id: auth.userId,
-      metadata: { slug: created.slug },
-    }).catch(() => null);
-
-    return {
-      ...created,
-      createdByName: created.createdBy
-        ? `${created.createdBy.firstName} ${created.createdBy.lastName}`.trim()
-        : null,
-      updatedByName: created.updatedBy
-        ? `${created.updatedBy.firstName} ${created.updatedBy.lastName}`.trim()
-        : null,
-    };
-  }
-
-  async update(
-    policyId: number,
-    input: Partial<UpsertOnboardingPolicyInput>,
+  async updateSection(
+    sectionKey: string,
+    input: UpdateOnboardingPolicySectionInput,
     auth: OnboardingPolicyAuthContext
   ) {
     if (!this.isPrivileged(auth)) {
@@ -244,88 +112,96 @@ class OnboardingPoliciesServiceImpl {
       (err as any).statusCode = 403;
       throw err;
     }
+    await this.ensureDefaultSections();
 
-    const existing = await prisma.onboardingPolicy.findUnique({
-      where: { id: policyId },
-      select: { id: true, slug: true, isPublished: true },
+    const existing = await prisma.onboardingPolicySection.findUnique({
+      where: { sectionKey },
+      select: { id: true },
     });
     if (!existing) {
-      const err = new Error("Onboarding policy not found");
+      const err = new Error("Onboarding policy section not found");
       (err as any).statusCode = 404;
       throw err;
     }
 
-    const nextSlug = input.slug ? normalizeSlug(input.slug) : existing.slug;
-    if (nextSlug !== existing.slug) {
-      const duplicate = await prisma.onboardingPolicy.findUnique({
-        where: { slug: nextSlug },
-        select: { id: true },
-      });
-      if (duplicate && duplicate.id !== policyId) {
-        const err = new Error("A policy with this slug already exists");
-        (err as any).statusCode = 409;
-        throw err;
-      }
-    }
+    const items = Array.isArray(input.items)
+      ? input.items.map((item) => String(item || "").trim()).filter(Boolean)
+      : undefined;
 
-    const nextPublished = input.isPublished ?? existing.isPublished;
-    const updated = await prisma.onboardingPolicy.update({
-      where: { id: policyId },
+    const updated = await prisma.onboardingPolicySection.update({
+      where: { sectionKey },
       data: {
-        slug: input.slug ? nextSlug : undefined,
-        title: input.title === undefined ? undefined : String(input.title || "").trim(),
-        summary:
-          input.summary === undefined ? undefined : String(input.summary || "").trim() || null,
-        content:
-          input.content === undefined ? undefined : String(input.content || "").trim() || null,
-        sectionKey:
-          input.sectionKey === undefined
-            ? undefined
-            : String(input.sectionKey || "general").trim() || "general",
         sectionLabel:
           input.sectionLabel === undefined
             ? undefined
-            : String(input.sectionLabel || "General").trim() || "General",
+            : String(input.sectionLabel || "").trim() || undefined,
+        summary:
+          input.summary === undefined ? undefined : String(input.summary || "").trim() || null,
         orderIndex:
-          input.orderIndex === undefined
+          input.orderIndex === undefined || !Number.isFinite(Number(input.orderIndex))
             ? undefined
-            : Number.isFinite(Number(input.orderIndex))
-            ? Number(input.orderIndex)
-            : undefined,
-        requiresAcknowledgement:
-          input.requiresAcknowledgement === undefined
-            ? undefined
-            : Boolean(input.requiresAcknowledgement),
-        isActive: input.isActive === undefined ? undefined : Boolean(input.isActive),
-        isPublished: input.isPublished === undefined ? undefined : Boolean(input.isPublished),
-        publishedAt:
-          input.isPublished === undefined
-            ? undefined
-            : nextPublished
-            ? new Date()
-            : null,
-        updatedByProfileId: auth.profileId,
+            : Number(input.orderIndex),
+        items: items === undefined ? undefined : items,
       },
-      select: this.selectPolicy(),
+      select: this.selectSection(),
     });
 
     await createAudit({
-      action: "update_onboarding_policy",
-      entity_type: "OnboardingPolicy",
+      action: "update_onboarding_policy_section",
+      entity_type: "OnboardingPolicySection",
       entity_id: updated.id,
       user_id: auth.userId,
-      metadata: { slug: updated.slug },
+      metadata: { sectionKey },
     }).catch(() => null);
 
-    return {
-      ...updated,
-      createdByName: updated.createdBy
-        ? `${updated.createdBy.firstName} ${updated.createdBy.lastName}`.trim()
-        : null,
-      updatedByName: updated.updatedBy
-        ? `${updated.updatedBy.firstName} ${updated.updatedBy.lastName}`.trim()
-        : null,
-    };
+    return this.normalizeSection(updated);
+  }
+
+  async attachSectionDocument(
+    sectionKey: string,
+    documentId: number,
+    auth: OnboardingPolicyAuthContext
+  ) {
+    if (!this.isPrivileged(auth)) {
+      const err = new Error("Forbidden");
+      (err as any).statusCode = 403;
+      throw err;
+    }
+    await this.ensureDefaultSections();
+
+    const [section, document] = await Promise.all([
+      prisma.onboardingPolicySection.findUnique({
+        where: { sectionKey },
+        select: { id: true },
+      }),
+      prisma.document.findUnique({ where: { id: documentId }, select: { id: true } }),
+    ]);
+    if (!section) {
+      const err = new Error("Onboarding policy section not found");
+      (err as any).statusCode = 404;
+      throw err;
+    }
+    if (!document) {
+      const err = new Error("Document not found");
+      (err as any).statusCode = 404;
+      throw err;
+    }
+
+    const updated = await prisma.onboardingPolicySection.update({
+      where: { sectionKey },
+      data: { documentId },
+      select: this.selectSection(),
+    });
+
+    await createAudit({
+      action: "attach_onboarding_policy_section_document",
+      entity_type: "OnboardingPolicySection",
+      entity_id: updated.id,
+      user_id: auth.userId,
+      metadata: { sectionKey, documentId },
+    }).catch(() => null);
+
+    return this.normalizeSection(updated);
   }
 }
 

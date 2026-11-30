@@ -67,6 +67,12 @@ export const attachInductionItemDocumentValidators = [
   body("documentId").isInt({ min: 1 }),
 ];
 
+export const attachInductionSectionDocumentValidators = [
+  param("checklistId").isInt({ min: 1 }),
+  param("sectionKey").isString().trim().isLength({ min: 1, max: 64 }),
+  body("documentId").isInt({ min: 1 }),
+];
+
 export const acknowledgeInductionChecklistValidators = [
   param("checklistId").isInt({ min: 1 }),
 ];

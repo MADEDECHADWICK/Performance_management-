@@ -192,6 +192,23 @@ export class EmployeeOnboardingCaseController {
     }
   }
 
+  static async notifyUpdate(req: AuthRequest, res: Response) {
+    try {
+      const caseId = Number(req.params.caseId);
+      const result = await EmployeeOnboardingCaseService.notifyUpdate(
+        caseId,
+        authFromReq(req),
+        req.body?.message
+      );
+      res.json(successResponse(result, "HR notified of onboarding update"));
+    } catch (e: any) {
+      console.error("EmployeeOnboardingCaseController.notifyUpdate error:", e);
+      res
+        .status(e.statusCode ?? 400)
+        .json(errorResponse(e.message ?? "Failed to notify HR", e.statusCode ?? 400));
+    }
+  }
+
   static async submit(req: AuthRequest, res: Response) {
     try {
       const caseId = Number(req.params.caseId);
