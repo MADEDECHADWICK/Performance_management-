@@ -1,6 +1,7 @@
 import { api } from "./client";
 
 export type LeaveRequestStatus =
+  | "pending_second_approver_approval"
   | "pending_manager_approval"
   | "pending_partner_approval"
   | "pending_hr_approval"
@@ -12,7 +13,7 @@ export type LeaveDayPortion = "full_day" | "half_day_am" | "half_day_pm";
 export type LeaveUnitType = "day" | "hour";
 export type LeavePolicyAssignmentScope = "global" | "department" | "role" | "employee";
 export type LeaveNoticeUnit = "calendar_days" | "business_days";
-export type LeaveApprovalStageType = "manager" | "partner" | "hr";
+export type LeaveApprovalStageType = "second_approver" | "manager" | "partner" | "hr";
 export type LeaveApproverSource =
   | "employee_manager"
   | "department_partner"
@@ -379,6 +380,29 @@ const toQueryString = (params: Record<string, unknown>) => {
   return rendered ? `?${rendered}` : "";
 };
 
+export type LeaveSecondApprover = {
+  id: number;
+  employeeProfileId: number;
+  approverProfileId: number;
+  isActive: boolean;
+  employee?: {
+    id: number;
+    firstName: string;
+    lastName: string;
+    positionTitle?: string | null;
+    department?: { id: number; name: string } | null;
+    user?: { email?: string | null } | null;
+  };
+  approver?: {
+    id: number;
+    firstName: string;
+    lastName: string;
+    positionTitle?: string | null;
+    department?: { id: number; name: string } | null;
+    user?: { email?: string | null } | null;
+  };
+};
+
 const leaveAPI = {
   listMyBalances: async (year?: number): Promise<LeaveBalance[]> => {
     return api.get(`/leave/balances/my${toQueryString({ year })}`);
@@ -430,6 +454,18 @@ const leaveAPI = {
 
   declineRequest: async (requestId: number, reason: string): Promise<LeaveRequest> => {
     return api.patch(`/leave/requests/${requestId}/decline`, { reason });
+  },
+
+  listSecondApprovers: async (): Promise<LeaveSecondApprover[]> => {
+    return api.get("/leave/second-approvers");
+  },
+
+  setSecondApprover: async (employeeProfileId: number, approverProfileId: number): Promise<LeaveSecondApprover> => {
+    return api.put("/leave/second-approvers", { employeeProfileId, approverProfileId });
+  },
+
+  removeSecondApprover: async (employeeProfileId: number) => {
+    return api.delete(`/leave/second-approvers/${employeeProfileId}`);
   },
 
   listLeaveTypes: async (): Promise<LeaveType[]> => {

@@ -9,6 +9,7 @@ export interface Role {
   name: string;
   billingRate?: number;
   costRate?: number;
+  billableThreshold?: number;
   description?: string;
   permissions: string[];
   isActive: boolean;

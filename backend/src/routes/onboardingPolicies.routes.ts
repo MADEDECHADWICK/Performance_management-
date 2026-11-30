@@ -4,10 +4,9 @@ import { validateRequest, handleValidationErrors } from "../middleware/validate"
 import { OnboardingPoliciesController } from "../controllers/onboardingPolicies.controller";
 import {
   listOnboardingPoliciesLibraryValidators,
-  getOnboardingPolicyValidators,
-  getOnboardingPolicyBySlugValidators,
-  createOnboardingPolicyValidators,
-  updateOnboardingPolicyValidators,
+  getOnboardingPolicySectionValidators,
+  updateOnboardingPolicySectionValidators,
+  attachOnboardingSectionDocumentValidators,
 } from "../validators/onboardingPolicies.validators";
 
 const router = Router();
@@ -21,35 +20,27 @@ router.get(
 );
 
 router.get(
-  "/slug/:slug",
+  "/sections/:sectionKey",
   authenticated(),
-  validateRequest(getOnboardingPolicyBySlugValidators),
+  validateRequest(getOnboardingPolicySectionValidators),
   handleValidationErrors,
-  OnboardingPoliciesController.getBySlug
-);
-
-router.get(
-  "/:policyId",
-  authenticated(),
-  validateRequest(getOnboardingPolicyValidators),
-  handleValidationErrors,
-  OnboardingPoliciesController.getById
-);
-
-router.post(
-  "/",
-  withRoles("hr", "super_admin"),
-  validateRequest(createOnboardingPolicyValidators),
-  handleValidationErrors,
-  OnboardingPoliciesController.create
+  OnboardingPoliciesController.getBySectionKey
 );
 
 router.patch(
-  "/:policyId",
+  "/sections/:sectionKey",
   withRoles("hr", "super_admin"),
-  validateRequest(updateOnboardingPolicyValidators),
+  validateRequest(updateOnboardingPolicySectionValidators),
   handleValidationErrors,
-  OnboardingPoliciesController.update
+  OnboardingPoliciesController.updateSection
+);
+
+router.patch(
+  "/sections/:sectionKey/document",
+  withRoles("hr", "super_admin"),
+  validateRequest(attachOnboardingSectionDocumentValidators),
+  handleValidationErrors,
+  OnboardingPoliciesController.attachDocument
 );
 
 export default router;

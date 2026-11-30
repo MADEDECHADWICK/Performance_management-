@@ -12,7 +12,7 @@ const authFromReq = (req: AuthRequest) => ({
 export class InductionChecklistController {
   static async getDefaultTemplate(req: AuthRequest, res: Response) {
     try {
-      const template = InductionChecklistService.getDefaultTemplate();
+      const template = await InductionChecklistService.getDefaultTemplate(authFromReq(req));
       res.json(successResponse(template, "Default induction template retrieved"));
     } catch (e: any) {
       console.error("InductionChecklistController.getDefaultTemplate error:", e);
@@ -104,6 +104,32 @@ export class InductionChecklistController {
     }
   }
 
+  static async attachSectionDocument(req: AuthRequest, res: Response) {
+    try {
+      const checklistId = Number(req.params.checklistId);
+      const sectionKey = String(req.params.sectionKey || "");
+      const documentId = Number(req.body.documentId);
+
+      if (!Number.isFinite(documentId)) {
+        return res.status(400).json(errorResponse("documentId is required", 400));
+      }
+
+      const updated = await InductionChecklistService.attachSectionDocument(
+        checklistId,
+        sectionKey,
+        documentId,
+        authFromReq(req)
+      );
+
+      res.json(successResponse(updated, "Section manual attached"));
+    } catch (e: any) {
+      console.error("InductionChecklistController.attachSectionDocument error:", e);
+      res
+        .status(e.statusCode ?? 400)
+        .json(errorResponse(e.message ?? "Failed to attach section manual", e.statusCode ?? 400));
+    }
+  }
+
   static async acknowledge(req: AuthRequest, res: Response) {
     try {
       const checklistId = Number(req.params.checklistId);
@@ -130,6 +156,23 @@ export class InductionChecklistController {
     } catch (e: any) {
       console.error("InductionChecklistController.hrSignoff error:", e);
       res.status(e.statusCode ?? 400).json(errorResponse(e.message ?? "Failed to sign off checklist", e.statusCode ?? 400));
+    }
+  }
+
+  static async updateEmployeeNote(req: AuthRequest, res: Response) {
+    try {
+      const checklistId = Number(req.params.checklistId);
+      const itemId = Number(req.params.itemId);
+      const updated = await InductionChecklistService.updateEmployeeNote(
+        checklistId,
+        itemId,
+        req.body?.note ?? "",
+        authFromReq(req)
+      );
+      res.json(successResponse(updated, "Document note updated"));
+    } catch (e: any) {
+      console.error("InductionChecklistController.updateEmployeeNote error:", e);
+      res.status(e.statusCode ?? 400).json(errorResponse(e.message ?? "Failed to update document note", e.statusCode ?? 400));
     }
   }
 

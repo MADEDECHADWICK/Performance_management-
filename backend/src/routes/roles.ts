@@ -27,6 +27,7 @@ const formatPositionRole = (role: any) => ({
   description: role.description,
   billingRate: Number(role.billingRate ?? 0),
   costRate: Number(role.costRate ?? 0),
+  billableThreshold: Number(role.billableThreshold ?? 0.8),
   permissions: normalizePermissions(role.defaultAccess),
   isActive: role.isActive,
   createdAt: role.createdAt,
